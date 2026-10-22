@@ -1,6 +1,7 @@
 #include "ui_kp.h"
 #include "ui_icons.h"
 #include "esp_log.h"
+#include "ui_space_buri.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +29,7 @@ static lv_obj_t *s_level_lbl;
 static void close_cb(lv_event_t *e) { (void)e; ui_kp_hide(); }
 
 /* --- Info card click callbacks (placeholder log; screens wired later) --- */
-static void card_buri_cb(lv_event_t *e)       { (void)e; ESP_LOGI("KP_UI", "Tap: storms_24h"); }
+static void card_buri_cb(lv_event_t *e)       { (void)e; ui_space_buri_show(); }
 static void card_buri_month_cb(lv_event_t *e) { (void)e; ESP_LOGI("KP_UI", "Tap: storms_month"); }
 static void card_forecast_cb(lv_event_t *e)   { (void)e; ESP_LOGI("KP_UI", "Tap: storm_forecast"); }
 static void card_sun_cb(lv_event_t *e)        { (void)e; ESP_LOGI("KP_UI", "Tap: solar_activity"); }

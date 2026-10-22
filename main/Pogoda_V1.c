@@ -160,6 +160,12 @@ static void weather_task(void *arg)
         if (space_stale) {
             space_weather_t sw;
             esp_err_t sw_err = space_weather_fetch(&sw);
+        if (sw_err == ESP_OK) {
+            esp_err_t f_err = space_weather_fetch_forecast();
+            if (f_err != ESP_OK) {
+                ESP_LOGW(TAG, "forecast fetch: %d", f_err);
+            }
+        }
             if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
                 if (sw_err == ESP_OK) {
                     ui_update_kp(&sw);

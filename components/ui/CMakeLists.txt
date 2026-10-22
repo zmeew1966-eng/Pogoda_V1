@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "ui.c"
         "ui_kp.c" "ui_chart.c"
+    "ui_space_buri.c"
         "ui_aqi.c"
         "ui_radio.c"
         "ui_brightness.c"

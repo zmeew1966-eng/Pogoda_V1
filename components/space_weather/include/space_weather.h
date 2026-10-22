@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <time.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -18,6 +19,9 @@ typedef struct {
 } space_weather_t;
 
 esp_err_t space_weather_fetch(space_weather_t *out);
+esp_err_t space_weather_fetch_forecast(void);
+bool      space_weather_get_forecast(uint8_t out[24], time_t *t0_utc);
+bool      space_weather_get_history(uint8_t out[24], time_t *t0_local);
 
 #ifdef __cplusplus
 }
