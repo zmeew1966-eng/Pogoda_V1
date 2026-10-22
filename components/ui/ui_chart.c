@@ -22,6 +22,9 @@ extern const lv_font_t jetbrains_mono_14;
 #define CHART_POINTS   432
 #define X_AXIS_LABELS  4
 
+#define HUM_VALID(h)    ((h) > 0 && (h) <= 100)
+#define PRESS_VALID(p)  ((p) >= 500 && (p) <= 1100)
+
 /* Colors matching HTML mock-up */
 #define COL_BG_TOP     0x132a45
 #define COL_BG_BOT     0x0a1727
@@ -127,14 +130,25 @@ static void apply_metric(ui_chart_metric_t metric)
         lv_label_set_text(s_y_labels[i], buf);
     }
 
-        int32_t vmin = data[0], vmax = data[0], sum = 0;
+        if (s_hist_count == 0) {
+        snprintf(buf, sizeof(buf), "нет данных");
+        lv_label_set_text(s_legend_stats, buf);
+        return;
+    }
+    int32_t vmin = INT32_MAX, vmax = INT32_MIN, sum = 0;
+    int cnt = 0;
     for (int i = 0; i < CHART_POINTS; i++) {
         if (data[i] < vmin) vmin = data[i];
         if (data[i] > vmax) vmax = data[i];
         sum += data[i];
+        cnt++;
     }
-    snprintf(buf, sizeof(buf), "мин %d | макс %d | ср %d %s",
-             (int)vmin, (int)vmax, (int)(sum / CHART_POINTS), m->unit);
+    if (cnt > 0) {
+        snprintf(buf, sizeof(buf), "мин %d | макс %d | ср %d %s",
+                 (int)vmin, (int)vmax, (int)(sum / cnt), m->unit);
+    } else {
+        snprintf(buf, sizeof(buf), "нет данных");
+    }
     lv_label_set_text(s_legend_stats, buf);
 }
 
@@ -186,15 +200,45 @@ void ui_chart_load_history(void) {
         nvs_get_i32(nvs_h, "chart_cnt", &s_hist_count);
         nvs_close(nvs_h);
         ESP_LOGI("CHART", "Loaded %d points from NVS", s_hist_count);
+
+        /* Hold-last: replace zeros/invalid with previous valid value */
+        int32_t lh = 50;
+        for (int i = 0; i < CHART_POINTS; i++) {
+            if (HUM_VALID(s_humidity[i])) lh = s_humidity[i];
+            else s_humidity[i] = lh;
+        }
+        int32_t lp = 750;
+        for (int i = 0; i < CHART_POINTS; i++) {
+            if (PRESS_VALID(s_pressure[i])) lp = s_pressure[i];
+            else s_pressure[i] = lp;
+        }
     } else {
-        memset(s_humidity, 0, sizeof(s_humidity));
-        memset(s_pressure, 0, sizeof(s_pressure));
+        for (int i = 0; i < CHART_POINTS; i++) {
+            s_humidity[i] = 50;
+            s_pressure[i] = 750;
+        }
         s_hist_count = 0;
     }
     ui_chart_set_data(s_humidity, s_pressure);
 }
 
 void ui_chart_add_point(int32_t hum, int32_t press) {
+    /* Hold-last: invalid input -> carry forward previous valid */
+    if (!HUM_VALID(hum)) {
+        int32_t v = 50;
+        for (int i = CHART_POINTS - 1; i >= 0; i--) {
+            if (HUM_VALID(s_humidity[i])) { v = s_humidity[i]; break; }
+        }
+        hum = v;
+    }
+    if (!PRESS_VALID(press)) {
+        int32_t v = 750;
+        for (int i = CHART_POINTS - 1; i >= 0; i--) {
+            if (PRESS_VALID(s_pressure[i])) { v = s_pressure[i]; break; }
+        }
+        press = v;
+    }
+
     for (int i = 0; i < CHART_POINTS - 1; i++) {
         s_humidity[i] = s_humidity[i + 1];
         s_pressure[i] = s_pressure[i + 1];
@@ -217,8 +261,10 @@ void ui_chart_init(void)
     /* Preserve data loaded from NVS by ui_chart_load_history() BEFORE init.
        Only wipe arrays on first boot (no saved history). */
     if (s_hist_count == 0) {
-        memset(s_humidity, 0, sizeof(s_humidity));
-        memset(s_pressure, 0, sizeof(s_pressure));
+        for (int i = 0; i < CHART_POINTS; i++) {
+            s_humidity[i] = 50;
+            s_pressure[i] = 750;
+        }
     }
 
     s_root = lv_obj_create(lv_layer_top());
