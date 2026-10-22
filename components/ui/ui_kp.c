@@ -25,14 +25,42 @@ static lv_obj_t *s_root;
 static lv_obj_t *s_badge;
 static lv_obj_t *s_badge_lbl;
 static lv_obj_t *s_level_lbl;
-static lv_obj_t *s_val_ap;
-static lv_obj_t *s_val_f10;
-static lv_obj_t *s_val_sn;
-static lv_obj_t *s_val_maxkp;
-static lv_obj_t *s_date_lbl;
-
 static void close_cb(lv_event_t *e) { (void)e; ui_kp_hide(); }
 
+/* --- Info card click callbacks (placeholder log; screens wired later) --- */
+static void card_buri_cb(lv_event_t *e)       { (void)e; ESP_LOGI("KP_UI", "Tap: storms_24h"); }
+static void card_buri_month_cb(lv_event_t *e) { (void)e; ESP_LOGI("KP_UI", "Tap: storms_month"); }
+static void card_forecast_cb(lv_event_t *e)   { (void)e; ESP_LOGI("KP_UI", "Tap: storm_forecast"); }
+static void card_sun_cb(lv_event_t *e)        { (void)e; ESP_LOGI("KP_UI", "Tap: solar_activity"); }
+
+/* --- Info card factory: button + centered wrapping title --- */
+static lv_obj_t *create_info_card(lv_obj_t *parent, const char *title, lv_event_cb_t cb)
+{
+    lv_obj_t *card = lv_button_create(parent);
+    lv_obj_set_flex_grow(card, 1);
+    lv_obj_set_height(card, LV_PCT(100));
+    lv_obj_set_style_bg_color(card, lv_color_hex(COL_PANEL_BG), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 8, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x2a4a3a), 0);
+    lv_obj_set_style_border_opa(card, LV_OPA_50, 0);
+    lv_obj_set_style_pad_all(card, 4, 0);
+    lv_obj_set_layout(card, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(card, cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *t = lv_label_create(card);
+    lv_label_set_text(t, title);
+    lv_obj_set_style_text_font(t, &montserrat_16, 0);
+    lv_obj_set_style_text_color(t, lv_color_white(), 0);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(t, LV_PCT(100));
+    return card;
+}
 void ui_kp_init(void)
 {
     if (s_initialized) return;
@@ -113,39 +141,35 @@ void ui_kp_init(void)
     lv_obj_set_style_text_font(s_level_lbl, &montserrat_20, 0);
     lv_obj_set_style_text_color(s_level_lbl, lv_color_hex(0x22c55e), 0);
 
-    /* Info rows */
-    const char *labels[4] = { "Ap-индекс", "F10.7", "Солнечные пятна", "Макс. Kp за сутки" };
-    lv_obj_t **targets[4] = { &s_val_ap, &s_val_f10, &s_val_sn, &s_val_maxkp };
-    for (int i = 0; i < 4; i++) {
-        lv_obj_t *row = lv_obj_create(s_root);
-        lv_obj_remove_style_all(row);
-        lv_obj_set_size(row, LV_PCT(95), 26); /* Сделали строки тоньше и шире */
-        lv_obj_set_style_bg_color(row, lv_color_hex(COL_PANEL_BG), 0);
-        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(row, 6, 0);
-        lv_obj_set_style_pad_hor(row, 10, 0);
-        lv_obj_set_layout(row, LV_LAYOUT_FLEX);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t *ll = lv_label_create(row);
-        lv_label_set_text(ll, labels[i]);
-        lv_obj_set_style_text_font(ll, &montserrat_14, 0);
-        lv_obj_set_style_text_color(ll, lv_color_hex(COL_TEXT_DIM), 0);
+    /* --- Info cards: 2 columns x 2 rows --- */
+    lv_obj_t *grid = lv_obj_create(s_root);
+    lv_obj_remove_style_all(grid);
+    lv_obj_set_width(grid, LV_PCT(100));
+    lv_obj_set_flex_grow(grid, 1);
+    lv_obj_set_layout(grid, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(grid, 4, 0);
 
-        lv_obj_t *vl = lv_label_create(row);
-        lv_label_set_text(vl, "-");
-        lv_obj_set_style_text_font(vl, &jetbrains_mono_14, 0);
-        lv_obj_set_style_text_color(vl, lv_color_white(), 0);
-        *targets[i] = vl;
-    }
+    lv_obj_t *row1 = lv_obj_create(grid);
+    lv_obj_remove_style_all(row1);
+    lv_obj_set_width(row1, LV_PCT(100));
+    lv_obj_set_flex_grow(row1, 1);
+    lv_obj_set_layout(row1, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(row1, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row1, 4, 0);
+    create_info_card(row1, "Магнитные бури", card_buri_cb);
+    create_info_card(row1, "Магнитные бури\nза месяц", card_buri_month_cb);
 
-    /* Date */
-    s_date_lbl = lv_label_create(s_root);
-    lv_label_set_text(s_date_lbl, "");
-    lv_obj_set_style_text_font(s_date_lbl, &montserrat_14, 0);
-    lv_obj_set_style_text_color(s_date_lbl, lv_color_hex(COL_TEXT_DIM), 0);
+    lv_obj_t *row2 = lv_obj_create(grid);
+    lv_obj_remove_style_all(row2);
+    lv_obj_set_width(row2, LV_PCT(100));
+    lv_obj_set_flex_grow(row2, 1);
+    lv_obj_set_layout(row2, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row2, 4, 0);
+    create_info_card(row2, "Прогноз\nмагнитных бурь", card_forecast_cb);
+    create_info_card(row2, "Солнечная\nактивность", card_sun_cb);
 }
 
 void ui_kp_show(const space_weather_t *data)
@@ -162,12 +186,6 @@ void ui_kp_show(const space_weather_t *data)
     lv_label_set_text(s_badge_lbl, buf);
     lv_label_set_text(s_level_lbl, data->level);
     lv_obj_set_style_text_color(s_level_lbl, lv_color_hex(data->color), 0);
-
-    snprintf(buf, sizeof(buf), "%d", data->ap); lv_label_set_text(s_val_ap, buf);
-    snprintf(buf, sizeof(buf), "%d", data->f10); lv_label_set_text(s_val_f10, buf);
-    snprintf(buf, sizeof(buf), "%d", data->sn); lv_label_set_text(s_val_sn, buf);
-    snprintf(buf, sizeof(buf), "%.2f", data->max_kp); lv_label_set_text(s_val_maxkp, buf);
-    lv_label_set_text(s_date_lbl, data->date);
 
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
