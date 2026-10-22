@@ -1,0 +1,29 @@
+﻿# ESP-IDF build artifacts (auto-regenerated)
+/build/
+/managed_components/
+
+# Quarantine (temporary)
+_trash_*/
+
+# Backups & patched copies
+*.bak
+*.bak_*
+*.bak2
+*.old
+sdkconfig.old*
+
+# Local backups outside project tree (if symlinked)
+_pogoda_backups/
+
+# User-specific secrets — keep the .ps1 helper, but not real secrets
+# (currently set_pogoda_secrets.ps1 stores SSID only; extend here if needed)
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp

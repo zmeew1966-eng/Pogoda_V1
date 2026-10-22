@@ -1,0 +1,266 @@
+﻿=== PROJECT FILE STRUCTURE ===
+├── _archive/
+│   ├── baks_20261017_134116/
+│   │   ├── 20261013_210450_components_ui_CMakeLists.txt.20261013_193015.bak
+│   │   ├── 20261013_210450_components_ui_CMakeLists.txt.20261013_201317.bak
+│   │   ├── 20261013_210450_components_ui_CMakeLists.txt.20261013_202908.bak
+│   │   ├── 20261013_210450_components_ui_include_ui_fonts.h.20261013_202908.bak
+│   │   ├── 20261013_210450_components_ui_ui.c.20261013_202908.bak
+│   │   ├── 20261013_210450_main_idf_component.yml.20261013_192239.bak
+│   │   ├── 20261013_210450_sdkconfig.20261013_205324.bak
+│   │   ├── CMakeLists.txt.20261013_221645.bak
+│   │   ├── CMakeLists.txt.20261013_222539.bak
+│   │   ├── idf_component.yml.20261013_222311.bak
+│   │   ├── owm_client.c.20261013_223506.bak
+│   │   ├── Pogoda_V1.c.20261013_221645.bak
+│   │   ├── Pogoda_V1.c.20261013_223506.bak
+│   │   ├── Pogoda_V1.c.20261013_224215.bak
+│   │   ├── Pogoda_V1.c.20261013_224904.bak
+│   │   ├── Pogoda_V1.c.20261013_225306.bak
+│   │   ├── Pogoda_V1.c.20261013_225633.bak
+│   │   ├── Pogoda_V1.c.bak
+│   │   ├── sdkconfig.20261013_221938.bak
+│   │   ├── touch.c.20261013_213105.bak
+│   │   ├── touch.c.20261013_213240.bak
+│   │   ├── ui.c.20261013_211348.bak
+│   │   ├── ui.c.20261013_213240.bak
+│   │   ├── ui.c.20261013_215553.bak
+│   │   ├── ui.c.20261013_220139.bak
+│   │   ├── ui.c.20261013_220613.bak
+│   │   ├── ui.c.20261013_221645.bak
+│   │   ├── ui.h.20261013_221645.bak
+│   │   ├── ui.h.pre_cleanup_20261017_120948
+│   │   └── wifi_manager.h.pre_cleanup_20261017_120948
+│   ├── components/
+│   │   ├── display/
+│   │   ├── owm_client/
+│   │   │   └── include/
+│   │   ├── ui/
+│   │   │   └── include/
+│   │   └── wifi_manager/
+│   │       └── include/
+│   └── main/
+├── _backups/
+│   ├── 20261013_210450_components_ui_CMakeLists.txt
+│   ├── 20261013_210450_components_ui_include_ui_fonts.h
+│   ├── 20261013_210450_components_ui_ui.c
+│   └── 20261013_210450_fonts_backup_old/
+│       ├── fa_solid_16.c
+│       ├── fa_solid_24.c
+│       ├── fa_solid_28.c
+│       ├── fa_solid_40.c
+│       └── fa_solid_48.c
+├── _dump.c.txt
+├── _dump_map.txt
+├── _dump_ui_owm.txt
+├── _dump_v3.txt
+├── _dump_wifi.txt
+├── _nvs_dump.bin
+├── _tree.txt
+├── add_cjson.ps1
+├── apply_ui_and_touch.ps1
+├── build_diag.log
+├── build_final.log
+├── build_fix2.log
+├── build_step4.log
+├── build_step4b.log
+├── build_step6.log
+├── CMakeLists.txt
+├── components/
+│   ├── audio_player/
+│   │   ├── audio_player.c
+│   │   ├── CMakeLists.txt
+│   │   ├── idf_component.yml
+│   │   └── include/
+│   │       └── audio_player.h
+│   ├── display/
+│   │   ├── CMakeLists.txt
+│   │   ├── display.c
+│   │   └── include/
+│   │       └── display.h
+│   ├── lv_mem_custom/
+│   │   ├── CMakeLists.txt
+│   │   ├── include/
+│   │   └── lv_mem_custom.c
+│   ├── owm_client/
+│   │   ├── CMakeLists.txt
+│   │   ├── include/
+│   │   │   └── owm_client.h
+│   │   └── owm_client.c
+│   ├── space_weather/
+│   │   ├── CMakeLists.txt
+│   │   ├── include/
+│   │   │   └── space_weather.h
+│   │   └── space_weather.c
+│   ├── station_store/
+│   │   ├── CMakeLists.txt
+│   │   ├── include/
+│   │   │   └── station_store.h
+│   │   └── station_store.c
+│   ├── touch/
+│   │   ├── CMakeLists.txt
+│   │   ├── include/
+│   │   │   └── touch.h
+│   │   └── touch.c
+│   ├── ui/
+│   │   ├── CMakeLists.txt
+│   │   ├── fonts/
+│   │   │   ├── _bak_compressed/
+│   │   │   │   ├── fa_solid_16.c
+│   │   │   │   ├── fa_solid_24.c
+│   │   │   │   ├── fa_solid_28.c
+│   │   │   │   ├── fa_solid_40.c
+│   │   │   │   ├── fa_solid_48.c
+│   │   │   │   ├── jetbrains_mono_14.c
+│   │   │   │   ├── jetbrains_mono_18.c
+│   │   │   │   ├── jetbrains_mono_24.c
+│   │   │   │   ├── montserrat_12.c
+│   │   │   │   ├── montserrat_14.c
+│   │   │   │   ├── montserrat_16.c
+│   │   │   │   ├── montserrat_18.c
+│   │   │   │   ├── montserrat_20.c
+│   │   │   │   ├── montserrat_24.c
+│   │   │   │   ├── montserrat_28.c
+│   │   │   │   ├── montserrat_32.c
+│   │   │   │   ├── montserrat_40.c
+│   │   │   │   ├── montserrat_48.c
+│   │   │   │   ├── montserrat_bold_48.c
+│   │   │   │   └── montserrat_bold_80.c
+│   │   │   ├── _bak_fa_ascii/
+│   │   │   │   ├── fa_solid_16.c
+│   │   │   │   ├── fa_solid_24.c
+│   │   │   │   ├── fa_solid_28.c
+│   │   │   │   ├── fa_solid_40.c
+│   │   │   │   └── fa_solid_48.c
+│   │   │   ├── _sources/
+│   │   │   │   ├── Font Awesome 6 Free-Solid-900.otf
+│   │   │   │   └── Montserrat-Medium.ttf
+│   │   │   ├── fa_solid_16.c
+│   │   │   ├── fa_solid_24.c
+│   │   │   ├── fa_solid_28.c
+│   │   │   ├── fa_solid_40.c
+│   │   │   ├── fa_solid_48.c
+│   │   │   ├── jetbrains_mono_14.c
+│   │   │   ├── jetbrains_mono_18.c
+│   │   │   ├── jetbrains_mono_24.c
+│   │   │   ├── montserrat_12.c
+│   │   │   ├── montserrat_14.c
+│   │   │   ├── montserrat_16.c
+│   │   │   ├── montserrat_18.c
+│   │   │   ├── montserrat_20.c
+│   │   │   ├── montserrat_24.c
+│   │   │   ├── montserrat_28.c
+│   │   │   ├── montserrat_32.c
+│   │   │   ├── montserrat_40.c
+│   │   │   ├── montserrat_48.c
+│   │   │   ├── montserrat_bold_48.c
+│   │   │   └── montserrat_bold_80.c
+│   │   ├── include/
+│   │   │   ├── ui.h
+│   │   │   ├── ui_aqi.h
+│   │   │   ├── ui_brightness.h
+│   │   │   ├── ui_chart.h
+│   │   │   ├── ui_fonts.h
+│   │   │   ├── ui_icons.h
+│   │   │   ├── ui_kp.h
+│   │   │   └── ui_radio.h
+│   │   ├── ui.c
+│   │   ├── ui_aqi.c
+│   │   ├── ui_brightness.c
+│   │   ├── ui_chart.c
+│   │   ├── ui_kp.c
+│   │   └── ui_radio.c
+│   ├── web_server/
+│   │   ├── CMakeLists.txt
+│   │   ├── include/
+│   │   │   └── web_server.h
+│   │   └── web_server.c
+│   └── wifi_manager/
+│       ├── CMakeLists.txt
+│       ├── include/
+│       │   └── wifi_manager.h
+│       └── wifi_manager.c
+├── deepseek_json_20261017_09b2b1.json
+├── deepseek_json_20261020_v3.json
+├── deepseek_json_20261020_v4.json
+├── deepseek_json_20261020_v5.json
+├── deepseek_json_v6_20261021_200731.json
+├── deepseek_json_v7_20261021_202330.json
+├── deepseek_json_v8_20261021_205733.json
+├── deepseek_json_v9_20261021_220547.json
+├── dependencies.lock
+├── diag_heap.ps1
+├── fix_cjson_req.ps1
+├── fix_display_buffers.ps1
+├── fix_fa_fonts.ps1
+├── fix_lvgl_psram.ps1
+├── fix_lvgl_stack.ps1
+├── fix_mutex.ps1
+├── fix_radio.ps1
+├── fix_topbar.ps1
+├── fix_ui_layout.ps1
+├── fix_weather_task.ps1
+├── fix_wifi_from_main.ps1
+├── inspect_targets.ps1
+├── main/
+│   ├── CMakeLists.txt
+│   ├── idf_component.yml
+│   ├── Kconfig.projbuild
+│   ├── Pogoda_V1.c
+│   └── Pogoda_V1.c.bak2
+├── partitions.csv
+├── Pogoda_V1_backup_20261020_192039.zip
+├── project_structure.txt
+├── project_summary.json
+├── regenerate_fonts_nocompress.ps1
+├── remove_radio_from_topbar.ps1
+├── scripts/
+│   ├── _archive/
+│   │   ├── collect_state.ps1
+│   │   ├── fix_sdkconfig.ps1
+│   │   ├── show_structs.ps1
+│   │   ├── test_font_gen.ps1
+│   │   └── wire_test_font.ps1
+│   └── rebuild_fonts.ps1
+├── sdkconfig
+├── sdkconfig.defaults
+├── sdkconfig.old
+├── sdkconfig.old_backup_20261013_200611
+├── set_pogoda_secrets.ps1
+├── state_report.txt
+├── stations.json
+├── tools/
+│   ├── inspect_aqi.ps1
+│   ├── inspect_bl.ps1
+│   ├── inspect_brownout.ps1
+│   ├── inspect_brownout_ctx.ps1
+│   ├── inspect_cards.ps1
+│   ├── inspect_fonts.ps1
+│   ├── inspect_targets.ps1
+│   ├── inspect_touch.ps1
+│   ├── patch_aqi_coord.ps1
+│   ├── patch_backlight_pct.ps1
+│   ├── patch_backlight_proto.ps1
+│   ├── patch_backlight_pwm.ps1
+│   ├── patch_brownout.ps1
+│   ├── patch_card_hints.ps1
+│   ├── patch_dedup_radio.ps1
+│   ├── patch_display_bpp.ps1
+│   ├── patch_display_rgb.ps1
+│   ├── patch_hero_hint.ps1
+│   ├── patch_owm_grnd.ps1
+│   ├── patch_radio_size.ps1
+│   ├── patch_sntp_clock.ps1
+│   ├── patch_topbar_layout.ps1
+│   ├── patch_touch_affine.ps1
+│   ├── patch_touch_affine_v2.ps1
+│   ├── patch_touch_affine_v3.ps1
+│   ├── patch_touch_calib2.ps1
+│   ├── patch_touch_calibrate.ps1
+│   ├── patch_touch_cleanup.ps1
+│   ├── patch_touch_cursor.ps1
+│   ├── patch_touch_cursor_center.ps1
+│   ├── patch_touch_markers.ps1
+│   ├── patch_touch_recalib.ps1
+│   └── patch_ui_fonts.ps1
+└── wire_wifi_owm.ps1

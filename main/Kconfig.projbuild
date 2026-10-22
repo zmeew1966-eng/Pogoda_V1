@@ -1,0 +1,23 @@
+menu "Pogoda_V1 Configuration"
+
+config POGODA_WIFI_SSID
+    string "WiFi SSID"
+    default "YOUR_WIFI_NAME"
+
+config POGODA_WIFI_PASSWORD
+    string "WiFi password"
+    default "YOUR_WIFI_PASSWORD"
+
+config POGODA_OWM_API_KEY
+    string "OpenWeatherMap API key"
+    default "YOUR_OWM_API_KEY"
+
+config POGODA_OWM_CITY
+    string "City name (English, for OWM API)"
+    default "Moscow"
+
+config POGODA_OWM_LANG
+    string "OWM language code (en / ru)"
+    default "ru"
+
+endmenu

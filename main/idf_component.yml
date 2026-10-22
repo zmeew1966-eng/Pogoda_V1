@@ -1,0 +1,13 @@
+## IDF Component Manager Manifest File
+dependencies:
+  idf:
+    version: '>=6.0'
+  lvgl/lvgl:
+    version: ~9.2.0
+  atanisoft/esp_lcd_ili9488:
+    version: ^1.0.0
+  espressif/cjson:
+    version: '>=1.7.0'
+  chmorgan/esp-libhelix-mp3: '*'
+  espressif/esp_audio_codec: '*'
+  espressif/mdns: ^1.10.1
