@@ -153,7 +153,7 @@ static void weather_task(void *arg)
             last_fetch_us = now_us;
         }
 
-        /* Space weather (Kp index) — refresh every hour, independent of OWM */
+        /* Space weather (Kp index) ï¿½ refresh every hour, independent of OWM */
         static int64_t last_space_us = 0;
         bool space_stale = conn && (last_space_us == 0 ||
                                     (now_us - last_space_us) >= 3600LL * 1000000LL);
@@ -162,6 +162,7 @@ static void weather_task(void *arg)
             esp_err_t sw_err = space_weather_fetch(&sw);
         if (sw_err == ESP_OK) {
             esp_err_t f_err = space_weather_fetch_forecast();
+            (void)space_weather_fetch_month();
             if (f_err != ESP_OK) {
                 ESP_LOGW(TAG, "forecast fetch: %d", f_err);
             }

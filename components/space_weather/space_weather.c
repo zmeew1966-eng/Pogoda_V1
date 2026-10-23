@@ -43,9 +43,23 @@ static const char *kp_to_level(int kp, uint32_t *color)
 }
 
 /* --- 3-day Kp history (24 x 3h) from kp_RAL5_, populated by space_weather_fetch --- */
+/* Extract TZ hour from xras tzone string: "Moscow (UTC+03)" -> +3, "Gjoa Haven (UTC-06)" -> -6 */
+static int parse_tzone_h(const char *tz_str) {
+    if (!tz_str) return 0;
+    const char *p = strstr(tz_str, "UTC");
+    if (!p) return 0;
+    p += 3;
+    int sign = 1, hh = 0;
+    if (*p == '+') p++;
+    else if (*p == '-') { sign = -1; p++; }
+    if (sscanf(p, "%d", &hh) != 1) return 0;
+    return sign * hh;
+}
 static uint8_t s_hist[24];
 static time_t  s_hist_t0 = 0;
 static bool    s_hist_valid = false;
+static int     s_hist_tz_h = 3;   /* default Moscow */
+static int     s_fc_tz_h   = 0;   /* default UTC */
 
 esp_err_t space_weather_fetch(space_weather_t *out)
 {
@@ -56,8 +70,8 @@ esp_err_t space_weather_fetch(space_weather_t *out)
     struct tm *tm = localtime(&now);
     if (!tm) return ESP_FAIL;
 
-    /* Защита от запроса до синхронизации SNTP (1970 год) */
-    if (tm->tm_year < 120) { // 120 = 2020 год
+    /* пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ SNTP (1970 пїЅпїЅпїЅ) */
+    if (tm->tm_year < 120) { // 120 = 2020 пїЅпїЅпїЅ
         ESP_LOGW(TAG, "System time not synced yet (year %d), skipping", tm->tm_year + 1900);
         return ESP_ERR_INVALID_STATE;
     }
@@ -132,7 +146,10 @@ esp_err_t space_weather_fetch(space_weather_t *out)
                        &t0.tm_year, &t0.tm_mon, &t0.tm_mday,
                        &t0.tm_hour, &t0.tm_min, &t0.tm_sec) == 6) {
                 t0.tm_year -= 1900; t0.tm_mon -= 1;
-                s_hist_t0 = mktime(&t0);   /* stime in MSK per tzone field */
+                cJSON *j_tz = cJSON_GetObjectItem(root, "tzone");
+                int tzh = parse_tzone_h(cJSON_IsString(j_tz) ? j_tz->valuestring : NULL);
+                s_hist_t0 = timegm(&t0) - (time_t)tzh * 3600;
+                s_hist_tz_h = tzh;
             }
         }
         bool reverse = true;
@@ -152,9 +169,10 @@ esp_err_t space_weather_fetch(space_weather_t *out)
             for (int k = 0; k < 8 && idx < 24; k++) {
                 cJSON *h = cJSON_GetObjectItem(day, KH[k]);
                 if (cJSON_IsString(h) && h->valuestring && strcmp(h->valuestring, "null") != 0) {
-                    int iv = (int)(atof(h->valuestring) + 0.5f);
+                    /* Kp in tenths (0..90): 4.67 -> 47, preserves 1/3 resolution */
+                    int iv = (int)(atof(h->valuestring) * 10.0 + 0.5);
                     if (iv < 0) iv = 0;
-                    if (iv > 9) iv = 9;
+                    if (iv > 90) iv = 90;
                     prev = (uint8_t)iv;
                 }
                 s_hist[idx++] = prev;
@@ -182,6 +200,15 @@ static int     s_fc_len = 0;
 static uint8_t s_fc_kp[24];
 static time_t  s_fc_t0 = 0;
 static bool    s_fc_valid = false;
+
+/* --- Month Kp (kpm_RAL5) --- */
+#define SW_MONTH_BODY_SIZE 8192
+static char    s_month_body[SW_MONTH_BODY_SIZE];
+static int     s_month_len = 0;
+static uint8_t s_month_kp[31];
+static time_t  s_month_t0 = 0;
+static int     s_month_tz_h = 3;
+static bool    s_month_valid = false;
 
 static esp_err_t fc_http_evt_cb(esp_http_client_event_t *evt)
 {
@@ -214,10 +241,7 @@ esp_err_t space_weather_fetch_forecast(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    char url[128];
-    snprintf(url, sizeof(url),
-             "https://xras.ru/txt/kpf_G0NM_%04d%02d%02d.json",
-             tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday);
+    const char *url = "https://xras.ru/txt/kpf_RAL5.json";
     ESP_LOGI(TAG, "forecast GET %s", url);
 
     s_fc_len = 0;
@@ -263,7 +287,12 @@ esp_err_t space_weather_fetch_forecast(void)
         return ESP_FAIL;
     }
     tm0.tm_year -= 1900; tm0.tm_mon -= 1;
-    time_t t0 = timegm(&tm0);
+    cJSON *j_tz_fc = cJSON_GetObjectItem(root, "tzone");
+    int tzh_fc = parse_tzone_h(cJSON_IsString(j_tz_fc) ? j_tz_fc->valuestring : NULL);
+    time_t t0 = timegm(&tm0) - (time_t)tzh_fc * 3600;
+    ESP_LOGI(TAG, "forecast: tzone='%s' tz_h=%d t0=%ld",
+             cJSON_IsString(j_tz_fc) ? j_tz_fc->valuestring : "(none)",
+             tzh_fc, (long)t0);
 
     /* Auto-detect order: compare first vs last time string */
     bool reverse = false;
@@ -282,19 +311,23 @@ esp_err_t space_weather_fetch_forecast(void)
         for (int k = 0; k < 8 && idx < 24; k++) {
             cJSON *h = cJSON_GetObjectItem(day, KH[k]);
             if (cJSON_IsString(h) && h->valuestring && strcmp(h->valuestring, "null") != 0) {
+                /* Kp in tenths (0..90): 4.67 -> 47 */
                 float v = (float)atof(h->valuestring);
-                int iv = (int)(v + 0.5f);
+                int iv = (int)(v * 10.0f + 0.5f);
                 if (iv < 0) iv = 0;
-                if (iv > 9) iv = 9;
+                if (iv > 90) iv = 90;
                 prev = (uint8_t)iv;
+                s_fc_kp[idx++] = prev;
+            } else {
+                s_fc_kp[idx++] = 0;   /* null -> empty bar (matches xras.ru) */
             }
-            s_fc_kp[idx++] = prev;
         }
     }
     while (idx < 24) s_fc_kp[idx++] = prev;
 
     cJSON_Delete(root);
     s_fc_t0 = t0;
+    s_fc_tz_h = tzh_fc;
     s_fc_valid = true;
     ESP_LOGI(TAG, "forecast OK: n=%d reverse=%d t0=%ld", n, (int)reverse, (long)t0);
     return ESP_OK;
@@ -315,3 +348,125 @@ bool space_weather_get_history(uint8_t out[24], time_t *t0_local)
     if (t0_local) *t0_local = s_hist_t0;
     return true;
 }
+
+int space_weather_get_forecast_tz(void) { return s_fc_tz_h; }
+int space_weather_get_history_tz(void)  { return s_hist_tz_h; }
+
+/* ===== Month Kp (kpm_RAL5.json) - 31 days ===== */
+static esp_err_t month_http_evt_cb(esp_http_client_event_t *evt)
+{
+    switch (evt->event_id) {
+        case HTTP_EVENT_ON_DATA:
+            if (evt->data && evt->data_len > 0) {
+                int copy = evt->data_len;
+                if (s_month_len + copy > SW_MONTH_BODY_SIZE - 1) {
+                    copy = SW_MONTH_BODY_SIZE - 1 - s_month_len;
+                }
+                if (copy > 0) {
+                    memcpy(s_month_body + s_month_len, evt->data, copy);
+                    s_month_len += copy;
+                    s_month_body[s_month_len] = 0;
+                }
+            }
+            break;
+        default: break;
+    }
+    return ESP_OK;
+}
+
+esp_err_t space_weather_fetch_month(void)
+{
+    const char *url = "https://xras.ru/txt/kpm_RAL5.json";
+    ESP_LOGI(TAG, "month GET %s", url);
+
+    s_month_len = 0;
+    memset(s_month_body, 0, sizeof(s_month_body));
+
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .event_handler = month_http_evt_cb,
+        .timeout_ms = 15000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) { ESP_LOGE(TAG, "month: init failed"); return ESP_FAIL; }
+    esp_err_t err = esp_http_client_perform(h);
+    int status = esp_http_client_get_status_code(h);
+    esp_http_client_cleanup(h);
+    ESP_LOGI(TAG, "month body: %d bytes, status=%d, err=%d", s_month_len, status, err);
+    if (err != ESP_OK || status != 200) {
+        ESP_LOGW(TAG, "month: err=%d status=%d", err, status);
+        return ESP_FAIL;
+    }
+
+    cJSON *root = cJSON_Parse(s_month_body);
+    if (!root) {
+        int snip = s_month_len < 120 ? s_month_len : 120;
+        ESP_LOGE(TAG, "month: JSON parse failed (len=%d, head='%.*s')", s_month_len, snip, s_month_body);
+        return ESP_FAIL;
+    }
+
+    cJSON *j_data  = cJSON_GetObjectItem(root, "data");
+    cJSON *j_stime = cJSON_GetObjectItem(root, "stime");
+    int n = cJSON_IsArray(j_data) ? cJSON_GetArraySize(j_data) : 0;
+    if (n < 1 || !cJSON_IsString(j_stime)) {
+        cJSON_Delete(root);
+        return ESP_FAIL;
+    }
+
+    struct tm tm0 = {0};
+    if (sscanf(j_stime->valuestring, "%d-%d-%dT%d:%d:%d",
+               &tm0.tm_year, &tm0.tm_mon, &tm0.tm_mday,
+               &tm0.tm_hour, &tm0.tm_min, &tm0.tm_sec) != 6) {
+        cJSON_Delete(root);
+        return ESP_FAIL;
+    }
+    tm0.tm_year -= 1900; tm0.tm_mon -= 1;
+    cJSON *j_tz_m = cJSON_GetObjectItem(root, "tzone");
+    int tzh = parse_tzone_h(cJSON_IsString(j_tz_m) ? j_tz_m->valuestring : NULL);
+    s_month_t0 = timegm(&tm0) - (time_t)tzh * 3600;
+    s_month_tz_h = tzh;
+    ESP_LOGI(TAG, "month: tzone='%s' tz_h=%d t0=%ld",
+             cJSON_IsString(j_tz_m) ? j_tz_m->valuestring : "(none)",
+             tzh, (long)s_month_t0);
+
+    bool reverse = false;
+    cJSON *j_d0 = cJSON_GetObjectItem(cJSON_GetArrayItem(j_data, 0), "time");
+    cJSON *j_dn = cJSON_GetObjectItem(cJSON_GetArrayItem(j_data, n - 1), "time");
+    if (cJSON_IsString(j_d0) && cJSON_IsString(j_dn)) {
+        reverse = (strcmp(j_d0->valuestring, j_dn->valuestring) > 0);
+    }
+
+    memset(s_month_kp, 0, sizeof(s_month_kp));
+    int idx = 0;
+    for (int di = 0; di < n && idx < 31; di++) {
+        int d = reverse ? (n - 1 - di) : di;
+        cJSON *day = cJSON_GetArrayItem(j_data, d);
+        cJSON *h = cJSON_GetObjectItem(day, "max_kp");
+        if (cJSON_IsString(h) && h->valuestring && strcmp(h->valuestring, "null") != 0) {
+            int iv = (int)(atof(h->valuestring) * 10.0 + 0.5);
+            if (iv < 0) iv = 0;
+            if (iv > 90) iv = 90;
+            s_month_kp[idx] = (uint8_t)iv;
+        } else {
+            s_month_kp[idx] = 0;
+        }
+        idx++;
+    }
+    while (idx < 31) s_month_kp[idx++] = 0;
+
+    cJSON_Delete(root);
+    s_month_valid = true;
+    ESP_LOGI(TAG, "month OK: n=%d reverse=%d t0=%ld", n, (int)reverse, (long)s_month_t0);
+    return ESP_OK;
+}
+
+bool space_weather_get_month(uint8_t out[31], time_t *t0_local)
+{
+    if (!s_month_valid) return false;
+    if (out)     memcpy(out, s_month_kp, 31);
+    if (t0_local) *t0_local = s_month_t0;
+    return true;
+}
+
+int space_weather_get_month_tz(void) { return s_month_tz_h; }

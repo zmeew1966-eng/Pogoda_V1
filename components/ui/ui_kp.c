@@ -2,6 +2,7 @@
 #include "ui_icons.h"
 #include "esp_log.h"
 #include "ui_space_buri.h"
+#include "ui_space_month.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -30,8 +31,8 @@ static void close_cb(lv_event_t *e) { (void)e; ui_kp_hide(); }
 
 /* --- Info card click callbacks (placeholder log; screens wired later) --- */
 static void card_buri_cb(lv_event_t *e)       { (void)e; ui_space_buri_show(); }
-static void card_buri_month_cb(lv_event_t *e) { (void)e; ESP_LOGI("KP_UI", "Tap: storms_month"); }
-static void card_forecast_cb(lv_event_t *e)   { (void)e; ESP_LOGI("KP_UI", "Tap: storm_forecast"); }
+static void card_buri_month_cb(lv_event_t *e) { (void)e; ui_space_month_show(); }
+static void card_forecast_cb(lv_event_t *e)   { (void)e; ui_space_fc_show(); }
 static void card_sun_cb(lv_event_t *e)        { (void)e; ESP_LOGI("KP_UI", "Tap: solar_activity"); }
 
 /* --- Info card factory: button + centered wrapping title --- */
@@ -115,7 +116,7 @@ void ui_kp_init(void)
     lv_obj_add_event_cb(back, close_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *bl = lv_label_create(back);
     lv_label_set_text(bl, ICON_XMARK);
-    lv_obj_set_style_text_font(bl, &fa_solid_24, 0); /* FontAwesome для иконки */
+    lv_obj_set_style_text_font(bl, &fa_solid_24, 0); /* FontAwesome пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ */
     lv_obj_set_style_text_color(bl, lv_color_white(), 0);
     lv_obj_center(bl);
 

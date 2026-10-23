@@ -1,0 +1,114 @@
+{
+  "project": {
+    "name": "Pogoda_V1 (Weather Station 480x320 + Radio + Web UI + EQ + Space Weather)",
+    "version": 11,
+    "status": "STABLE. Space Weather: history + forecast + month charts. All xras endpoints stable (RAL5 series). Kp stored in tenths (x10) with 1/3 precision. REQUIRES external 5V >=1.5A.",
+    "build": {
+      "idf": "v6.1",
+      "lvgl": "9.2.2",
+      "esp_audio_codec": "2.6.2",
+      "esp_audio_effects": "1.4.3",
+      "bin_size_bytes": "0x2e46d0",
+      "partition_size_mb": 4.0,
+      "free_in_partition_mb": 1.11
+    }
+  },
+  "hardware": {
+    "mcu": "ESP32-S3 N16R8 (16MB Flash, 8MB PSRAM)",
+    "display": { "controller": "ILI9488", "resolution": "480x320", "bus": "SPI2_HOST @ 60 MHz" },
+    "touch": { "controller": "XPT2046", "bus": "SPI3_HOST" },
+    "audio": { "i2s": "I2S_NUM_0", "codec_support": "MP3 + AAC-LC", "eq": "5-band parametric" },
+    "wifi": { "mdns_hostname": "pogoda.local" }
+  },
+  "xras_endpoints": {
+    "history": "https://xras.ru/txt/kp_RAL5_<YYYYMMDD>.json",
+    "forecast": "https://xras.ru/txt/kpf_RAL5.json",
+    "month": "https://xras.ru/txt/kpm_RAL5.json",
+    "note_forecast": "kpf_G0NM_<date>.json UNSTABLE - tzone randomly Moscow (UTC+03) or Gjoa Haven (UTC-06) or Blagoveshchensk (UTC+09). DO NOT USE. kpf_RAL5.json always Moscow, no date in filename, auto-updates."
+  },
+  "file_structure": {
+    "components": {
+      "space_weather": [
+        "space_weather.c: parse_tzone_h() helper; fetch() history; fetch_forecast() (kpf_RAL5); fetch_month() (kpm_RAL5); x10 storage; tzone diagnostic log",
+        "include/space_weather.h: get_history(24), get_forecast(24), get_month(31), get_*_tz()"
+      ],
+      "ui": {
+        "src": [
+          "ui.c", "ui_aqi.c", "ui_brightness.c", "ui_chart.c",
+          "ui_kp.c (4 cards; card_buri->ui_space_buri_show, card_month->ui_space_month_show, card_forecast->ui_space_fc_show, card_sun->stub)",
+          "ui_radio.c",
+          "ui_space_buri.c (dual-mode: history + forecast via s_mode; shared show_impl)",
+          "ui_space_month.c (NEW - 31 bars, no G1-G5 axis, month label)"
+        ],
+        "include": [
+          "ui.h", "ui_space_buri.h", "ui_space_month.h", "ui_kp.h", "ui_icons.h", "ui_fonts.h"
+        ]
+      }
+    }
+  },
+  "algorithms": {
+    "space_weather_charts": {
+      "precision": "Kp stored as uint8_t x10 (0..90), preserves 1/3 Kp resolution. atof * 10 + 0.5, clamp 0..90.",
+      "height_calc": "bar_h = ch * kp_x10 / 90",
+      "color_thresholds": "match xras.ru: kp_x10 >= 50 red (storm G1+); 40..49 yellow (unsettled); <40 green",
+      "t0_calc": "timegm(stime_parsed) - tz_h*3600 where tz_h from parse_tzone_h(tzone_string)",
+      "null_handling": {
+        "history": "null -> prev (continue last known value)",
+        "forecast": "null -> 0 (empty bar, matches xras.ru)",
+        "month": "null max_kp -> 0 (empty bar)"
+      },
+      "reverse_detect": "compare data[0].time vs data[n-1].time strings; if >, reverse"
+    },
+    "ui_space_buri": {
+      "modes": "0=history (3 days, 24 bars, G1-G5 axis, UTC+3), 1=forecast (3 days, 24 bars, G1-G5 axis, UTC+3)",
+      "chart_layout": "proportional: x0=(i*cw)/24, x1=((i+1)*cw)/24, bar_w=slot-1",
+      "day_lines": "4 vertical 1px white lines: x=0, (8*cw)/24-1, (16*cw)/24-1, cw-1 (created AFTER bars, on top)",
+      "g_lines": "5 horizontal 1px white (LV_OPA_40) at Kp 5..9 (created BEFORE bars, behind)",
+      "title": "montserrat_24, centered in header (flex CENTER cross-axis), format '%s  UTC%+d'",
+      "dates": "3 labels centered under each day via ((2*d+1)*cw)/6 + 1",
+      "x_axis": "7 labels step 12h: 00:00,12:00,...",
+      "future_zeroing": "HISTORY ONLY: SNTP-synced check then bars where bar_start > now set to 0"
+    },
+    "ui_space_month": {
+      "chart": "31 bars (days 01..31), same color thresholds",
+      "no_g_axis": "right G1-G5 axis REMOVED (differs from buri)",
+      "x_axis": "31 labels '01'..'31' montserrat_12",
+      "month_label": "bottom center, '%s %d' (e.g. 'Октябрь 2026'), computed from t0 in source TZ",
+      "future_days": "null max_kp -> 0 (empty bar)"
+    }
+  },
+  "critical_fixes": {
+    "xras_unstable_endpoint": "CRITICAL: kpf_G0NM_<YYYYMMDD>.json returns DIFFERENT tzone across requests (Moscow/Gjoa Haven/Blagoveshchensk). This caused 'bars shifted' symptom - not a bug. Fixed by switching to kpf_RAL5.json (always Moscow, static filename).",
+    "x10_precision": "Kp was truncated/rounded to int, causing visible bar height mismatch vs site (0.67->invisible). Now stored x10 with 1/3 precision.",
+    "color_thresholds_site_match": "Old: kp>=6 red, kp==5 yellow. New: kp_x10>=50 red, 40-49 yellow, <40 green. Matches xras.ru legend.",
+    "format_truncation_cyrillic": "snprintf '%s (UTC%+d)' with 21-char Cyrillic title (42 bytes) + ' (UTC+3)' (9 bytes) = 51 bytes > tbuf[48]. GCC -Werror=format-truncation. Fixed: tbuf[96], and title shortened, font 24 for both modes.",
+    "extern_montserrat_24": "ui_space_buri.c needed 'extern const lv_font_t montserrat_24;' - was missing despite font file existing. Undeclared identifier error.",
+    "slot_w_undeclared": "After switching bars to proportional x0/x1 formula, 'slot_w' remained in date-positioning block. Compile error. Fixed: '((2*d+1)*cw)/6'.",
+    "bar_layout_proportional": "Old: i*slot_w + x_pad left cw%24 px right gap (looked like '9th slot'). New: (i*cw)/24 .. ((i+1)*cw)/24, no gap.",
+    "flex_ignore_layout": "Close button absolute in flex container requires LV_OBJ_FLAG_IGNORE_LAYOUT else flex overrides lv_obj_align.",
+    "sntp_time_check": "Any API using current date MUST check tm_year > 120 (year >= 2020). xras returns 1970 data otherwise."
+  },
+  "known_issues": {
+    "tzone_varies": "Even kpf_RAL5 might not be 100% stable long-term - monitor 'forecast: tzone=...' log. If it changes, look for another endpoint or accept (variant A: show what arrived, TZ in title makes it honest).",
+    "month_axis_crowded": "31 labels on 480px may overlap. If so: switch montserrat_12 to montserrat_10 in xrow loop, or show every other label, or reduce pad_left/right."
+  },
+  "working_style": {
+    "rule_1": "NO FILE ATTACHMENTS. Inline blocks for terminal copy-paste.",
+    "rule_2": "Backups: .bak_<timestamp> before overwrite.",
+    "rule_3": "Brace-matching + exact anchors (including inline comments!) for whole-function replacement.",
+    "rule_4": "PowerShell: [Environment]::CurrentDirectory = $PWD.Path; .Replace() simple, regex blocks. $ErrorActionPreference='Stop' + try/catch + throw, NEVER exit 1 in interactive console.",
+    "rule_5": "Atomicity: anchor-check all before any write. Idempotent guards.",
+    "rule_6": "Fonts: custom only, cyrillic in UTF-8 (2 bytes/char!). Check buffer sizes: snprintf truncation warnings are errors (-Werror).",
+    "rule_7": "Do NOT reconfigure after manual sdkconfig edits.",
+    "rule_8": "Long inline blocks may be re-pasted with >> prompts - always test if script already applied.",
+    "rule_9": "Anchor includes comments verbatim - if you edit function, remember to update anchor for next patch.",
+    "rule_10": "Diagnose first: Select-String / Get-Content -Skip -First, THEN patch. Do not guess."
+  },
+  "next_steps": [
+    "Card 2 - check x-axis label overlap on device; if crowded, reduce font or show every other",
+    "Card 4 (Солнечная активность): parse xras xray_RAL5.json (flares) and show solar flares UI",
+    "Player error handling (broken URL -> 'Error' status on screen)",
+    "Open-Meteo bootstrap for main weather charts (432 points for 18 days)",
+    "Optional: full TZ dynamic from ip-api (geo_detect extend offset field, init_sntp dynamic UTC-N) - currently hardcoded MSK-3"
+  ]
+}

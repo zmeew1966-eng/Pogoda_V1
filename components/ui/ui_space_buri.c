@@ -11,6 +11,8 @@
 extern const lv_font_t montserrat_12;
 extern const lv_font_t montserrat_14;
 extern const lv_font_t montserrat_16;
+extern const lv_font_t montserrat_24;
+extern const lv_font_t montserrat_32;
 extern const lv_font_t fa_solid_16;
 extern const lv_font_t fa_solid_24;
 
@@ -23,9 +25,9 @@ extern const lv_font_t fa_solid_24;
 
 /* Fallback Kp when xras forecast unavailable */
 static const uint8_t s_fallback_kp[24] = {
-    1, 1, 1, 1, 2, 2, 3, 3,
-    3, 4, 5, 2, 2, 2, 3, 4,
-    5, 2, 3, 3, 2, 0, 0, 0,
+    10, 10, 10, 10, 20, 20, 30, 30,
+    30, 40, 50, 20, 20, 20, 30, 40,
+    50, 20, 30, 30, 20,  0,  0,  0,
 };
 static uint8_t   s_kp[24];
 static time_t    s_forecast_t0 = 0;
@@ -35,43 +37,54 @@ static bool      s_initialized = false;
 static lv_obj_t *s_root;
 static lv_obj_t *s_chart_area;
 static lv_obj_t *s_bars[24];
+static lv_obj_t *s_day_line[4];
+static lv_obj_t *s_date_lbl[3];
+static lv_obj_t *s_g_line[5];
+static lv_obj_t *s_title_lbl;
+static int       s_mode = 0;   /* 0=history, 1=forecast */
+static int       s_tz_h = 3;   /* source tzone hour */
 
 static void close_cb(lv_event_t *e) { (void)e; ui_space_buri_hide(); }
 
-static uint32_t kp_color(int kp) {
-    if (kp >= 6) return COL_STORM;
-    if (kp == 5) return COL_EXCITED;
+static uint32_t kp_color(int kp_x10) {
+    /* Match xras.ru: Kp<4 calm, 4<=Kp<5 unsettled, Kp>=5 storm */
+    if (kp_x10 >= 50) return COL_STORM;
+    if (kp_x10 >= 40) return COL_EXCITED;
     return COL_CALM;
 }
 
-static void compute_dates(char dates[3][24]) {
-    time_t base;
-    if (s_have_forecast && s_forecast_t0 != 0) {
-        base = s_forecast_t0;
-    } else {
-        base = time(NULL);
-        struct tm tm_now;
-        localtime_r(&base, &tm_now);
-        if (tm_now.tm_year < 120) {
-            strcpy(dates[0], "-- ---");
-            strcpy(dates[1], "-- ---");
-            strcpy(dates[2], "-- ---");
-            return;
-        }
-        struct tm t0 = tm_now;
-        t0.tm_hour = 0; t0.tm_min = 0; t0.tm_sec = 0;
-        base = mktime(&t0);
-    }
-    static const char *months[] = {
-        "января","февраля","марта","апреля","мая","июня",
-        "июля","августа","сентября","октября","ноября","декабря"
+static void compute_dates(char dates[3][32]) {
+    static const char *months_cap[] = {
+        "Января","Февраля","Марта","Апреля","Мая","Июня",
+        "Июля","Августа","Сентября","Октября","Ноября","Декабря"
     };
+    if (s_have_forecast && s_forecast_t0 != 0) {
+        /* Show dates in source TZ (same as xras.ru) */
+        for (int i = 0; i < 3; i++) {
+            time_t t = s_forecast_t0 + (time_t)i * 86400 + (time_t)s_tz_h * 3600;
+            struct tm tm_d;
+            gmtime_r(&t, &tm_d);
+            snprintf(dates[i], 32, "%d %s %d", tm_d.tm_mday, months_cap[tm_d.tm_mon], tm_d.tm_year + 1900);
+        }
+        return;
+    }
+    time_t base = time(NULL);
+    struct tm tm_now;
+    localtime_r(&base, &tm_now);
+    if (tm_now.tm_year < 120) {
+        strcpy(dates[0], "-- ---");
+        strcpy(dates[1], "-- ---");
+        strcpy(dates[2], "-- ---");
+        return;
+    }
+    struct tm t0 = tm_now;
+    t0.tm_hour = 0; t0.tm_min = 0; t0.tm_sec = 0;
+    base = mktime(&t0);
     for (int i = 0; i < 3; i++) {
         time_t t = base + (time_t)i * 86400;
         struct tm tm_d;
         localtime_r(&t, &tm_d);
-        // %c сдвигает первый байт UTF-8 кириллицы в верхний регистр (о -> О)
-        snprintf(dates[i], 24, "%d %c%s %d", tm_d.tm_mday, (char)(months[tm_d.tm_mon][0] - 32), months[tm_d.tm_mon] + 1, tm_d.tm_year + 1900);
+        snprintf(dates[i], 32, "%d %s %d", tm_d.tm_mday, months_cap[tm_d.tm_mon], tm_d.tm_year + 1900);
     }
 }
 
@@ -80,26 +93,65 @@ static void reposition_bars(void) {
     int32_t cw = lv_obj_get_content_width(s_chart_area);
     int32_t ch = lv_obj_get_content_height(s_chart_area);
     if (cw <= 0 || ch <= 0) return;
-    int slot_w = cw / 24;
-    if (slot_w < 2) slot_w = 2;
-    int bar_w = slot_w - 1;
-    if (bar_w < 1) bar_w = 1;
-    int x_pad = (slot_w - bar_w) / 2;
     for (int i = 0; i < 24; i++) {
+        int x0 = (i * cw) / 24;
+        int x1 = ((i + 1) * cw) / 24;
+        int slot = x1 - x0;
+        int bar_w = slot - 1;
+        if (bar_w < 1) bar_w = 1;
+        int x = x0 + (slot - bar_w) / 2;
         int kp = s_kp[i];
-        int bar_h = (ch * kp) / 9;
-        int x = i * slot_w + x_pad;
+        int bar_h = (ch * kp) / 90;
         lv_obj_set_pos(s_bars[i], x, ch - bar_h);
         lv_obj_set_size(s_bars[i], bar_w, bar_h);
+    }
+    /* Day separators: left edge, bar 8 boundary, bar 16 boundary, right edge */
+    for (int d = 0; d < 4; d++) {
+        if (!s_day_line[d]) continue;
+        int x;
+        if (d == 0)      x = 0;
+        else if (d == 1) x = (8 * cw) / 24 - 1;
+        else if (d == 2) x = (16 * cw) / 24 - 1;
+        else             x = cw - 1;
+        if (x < 0) x = 0;
+        lv_obj_set_pos(s_day_line[d], x, 0);
+        lv_obj_set_size(s_day_line[d], 1, ch);
+    }
+
+    /* G1..G5 horizontal guide lines at Kp = 5..9 */
+    for (int i = 0; i < 5; i++) {
+        if (!s_g_line[i]) continue;
+        int kp = 5 + i;
+        int y = ch - (ch * kp) / 9;
+        if (y < 0) y = 0;
+        if (y >= ch) y = ch - 1;
+        lv_obj_set_pos(s_g_line[i], 0, y);
+        lv_obj_set_size(s_g_line[i], cw, 1);
+    }
+    /* Dates: center under each day (bars 0-7, 8-15, 16-23) */
+    for (int d = 0; d < 3; d++) {
+        if (!s_date_lbl[d]) continue;
+        int cx = 1 + ((2 * d + 1) * cw) / 6; /* center of day d, +1 for chart's 1px left border */
+        int lw = lv_obj_get_width(s_date_lbl[d]);
+        int lh = lv_obj_get_height(s_date_lbl[d]);
+        lv_obj_set_pos(s_date_lbl[d], cx - lw / 2, (16 - lh) / 2);
     }
 }
 
 static void chart_size_cb(lv_event_t *e) { (void)e; reposition_bars(); }
 
-static void load_forecast_or_fallback(void) {
+static void load_data(void) {
     uint8_t tmp[24];
     time_t t0 = 0;
-    if (space_weather_get_history(tmp, &t0)) {
+    bool got;
+    if (s_mode == 1) {
+        got = space_weather_get_forecast(tmp, &t0);
+        s_tz_h = space_weather_get_forecast_tz();
+    } else {
+        got = space_weather_get_history(tmp, &t0);
+        s_tz_h = space_weather_get_history_tz();
+    }
+    if (got) {
         memcpy(s_kp, tmp, 24);
         s_forecast_t0 = t0;
         s_have_forecast = true;
@@ -107,6 +159,20 @@ static void load_forecast_or_fallback(void) {
         memcpy(s_kp, s_fallback_kp, 24);
         s_forecast_t0 = 0;
         s_have_forecast = false;
+    }
+    /* History only: zero bars for hours not yet arrived (needs SNTP) */
+    if (s_mode == 0 && s_have_forecast) {
+        time_t now = time(NULL);
+        struct tm tm_now;
+        localtime_r(&now, &tm_now);
+        if (tm_now.tm_year >= 120 && s_forecast_t0 > 0) {
+            for (int i = 0; i < 24; i++) {
+                time_t bar_start = s_forecast_t0 + (time_t)i * 3 * 3600;
+                if (bar_start > now) {
+                    s_kp[i] = 0;
+                }
+            }
+        }
     }
 }
 
@@ -143,7 +209,7 @@ void ui_space_buri_init(void)
     lv_obj_t *header = lv_obj_create(s_root);
     lv_obj_remove_style_all(header);
     lv_obj_set_width(header, LV_PCT(100));
-    lv_obj_set_height(header, 54); 
+    lv_obj_set_height(header, 64);
     lv_obj_set_layout(header, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
 
@@ -155,16 +221,12 @@ void ui_space_buri_init(void)
     lv_obj_set_layout(hleft, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(hleft, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(hleft, 2, 0);
+    lv_obj_set_flex_align(hleft, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    lv_obj_t *title = lv_label_create(hleft);
-    lv_label_set_text(title, "Магнитные бури (UTC+03)");
-    lv_obj_set_style_text_font(title, &montserrat_14, 0);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-
-    lv_obj_t *mag_title = lv_label_create(hleft);
-    lv_label_set_text(mag_title, "Магнитосфера");
-    lv_obj_set_style_text_font(mag_title, &montserrat_12, 0);
-    lv_obj_set_style_text_color(mag_title, lv_color_hex(COL_TEXT_DIM), 0);
+    s_title_lbl = lv_label_create(hleft);
+    lv_label_set_text(s_title_lbl, "Магнитные бури");
+    lv_obj_set_style_text_font(s_title_lbl, &montserrat_24, 0);
+    lv_obj_set_style_text_color(s_title_lbl, lv_color_white(), 0);
 
     lv_obj_t *legend_row = lv_obj_create(hleft);
     lv_obj_remove_style_all(legend_row);
@@ -238,12 +300,30 @@ void ui_space_buri_init(void)
     lv_obj_set_style_border_opa(s_chart_area, LV_OPA_40, 0);
     lv_obj_add_event_cb(s_chart_area, chart_size_cb, LV_EVENT_SIZE_CHANGED, NULL);
 
+    /* G1..G5 horizontal guide lines (created BEFORE bars -> behind them) */
+    for (int i = 0; i < 5; i++) {
+        s_g_line[i] = lv_obj_create(s_chart_area);
+        lv_obj_remove_style_all(s_g_line[i]);
+        lv_obj_set_style_bg_color(s_g_line[i], lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_g_line[i], LV_OPA_40, 0);
+        lv_obj_set_size(s_g_line[i], 0, 1);
+    }
+
     for (int i = 0; i < 24; i++) {
         s_bars[i] = lv_obj_create(s_chart_area);
         lv_obj_remove_style_all(s_bars[i]);
         lv_obj_set_size(s_bars[i], 0, 0);
         lv_obj_set_style_bg_color(s_bars[i], lv_color_hex(kp_color(s_fallback_kp[i])), 0);
         lv_obj_set_style_bg_opa(s_bars[i], LV_OPA_COVER, 0);
+    }
+
+    /* Day separator lines (created AFTER bars -> on top): left, 8, 16, right */
+    for (int i = 0; i < 4; i++) {
+        s_day_line[i] = lv_obj_create(s_chart_area);
+        lv_obj_remove_style_all(s_day_line[i]);
+        lv_obj_set_style_bg_color(s_day_line[i], lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_day_line[i], LV_OPA_COVER, 0);
+        lv_obj_set_size(s_day_line[i], 1, 0);
     }
 
     /* Y-right: G5..G1 + empty (ОСТАВЛЯЕМ) */
@@ -284,28 +364,21 @@ void ui_space_buri_init(void)
         lv_obj_set_style_text_color(l, lv_color_white(), 0);
     }
 
-    /* ---- Dates ---- */
-    char dates[3][24];
+    /* ---- Dates (absolute-positioned, centered under each day's bars) ---- */
+    char dates[3][32];
     compute_dates(dates);
     lv_obj_t *drow = lv_obj_create(s_root);
     lv_obj_remove_style_all(drow);
     lv_obj_set_width(drow, LV_PCT(100));
     lv_obj_set_height(drow, 16);
-    lv_obj_set_layout(drow, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(drow, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(drow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_left(drow, 22, 0);
-    lv_obj_set_style_pad_right(drow, 24, 0); /* Вернули 24 */
+    lv_obj_set_style_pad_right(drow, 24, 0);
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *cell = lv_obj_create(drow);
-        lv_obj_remove_style_all(cell);
-        lv_obj_set_flex_grow(cell, 1);
-        lv_obj_t *l = lv_label_create(cell);
-        lv_label_set_text(l, dates[i]);
-        lv_obj_set_style_text_font(l, &montserrat_12, 0);
-        lv_obj_set_style_text_color(l, lv_color_white(), 0);
-        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_width(l, LV_PCT(100));
+        s_date_lbl[i] = lv_label_create(drow);
+        lv_label_set_text(s_date_lbl[i], dates[i]);
+        lv_obj_set_style_text_font(s_date_lbl[i], &montserrat_12, 0);
+        lv_obj_set_style_text_color(s_date_lbl[i], lv_color_white(), 0);
+        lv_obj_set_size(s_date_lbl[i], LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     }
 
     /* ---- Close button ---- */
@@ -325,18 +398,38 @@ void ui_space_buri_init(void)
     lv_obj_center(bl);
 }
 
-void ui_space_buri_show(void)
+static void show_impl(int mode)
 {
     if (!s_initialized) ui_space_buri_init();
-    load_forecast_or_fallback();
+    s_mode = mode;
+    load_data();
     update_bars_from_data();
+    if (s_title_lbl) {
+        char tbuf[96];
+        snprintf(tbuf, sizeof(tbuf), "%s (UTC%+d)",
+                 (mode == 1) ? "Прогноз магнитных бурь" : "Магнитные бури",
+                 s_tz_h);
+        lv_label_set_text(s_title_lbl, tbuf);
+    }
+    {
+        char dates[3][32];
+        compute_dates(dates);
+        for (int i = 0; i < 3; i++) {
+            if (s_date_lbl[i]) lv_label_set_text(s_date_lbl[i], dates[i]);
+        }
+    }
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
     lv_obj_update_layout(s_root);
     reposition_bars();
 }
 
+void ui_space_buri_show(void) { show_impl(0); }
+void ui_space_fc_show(void)   { show_impl(1); }
+
 void ui_space_buri_hide(void)
 {
     if (s_root) lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
 }
+
+void ui_space_fc_hide(void) { ui_space_buri_hide(); }
