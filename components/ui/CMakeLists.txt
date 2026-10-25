@@ -2,7 +2,7 @@ idf_component_register(
     SRCS
         "ui.c"
         "ui_kp.c" "ui_chart.c"
-    "ui_space_buri.c" "ui_space_month.c"
+    "ui_space_buri.c" "ui_space_month.c" "ui_space_sun.c"
         "ui_aqi.c"
         "ui_radio.c"
         "ui_brightness.c"
@@ -29,7 +29,7 @@ idf_component_register(
     INCLUDE_DIRS
         "include"
     REQUIRES
-        space_weather
+        space_weather xray_client
         station_store lvgl__lvgl wifi_manager esp_wifi
         owm_client
         audio_player

@@ -209,59 +209,15 @@ void ui_space_buri_init(void)
     lv_obj_t *header = lv_obj_create(s_root);
     lv_obj_remove_style_all(header);
     lv_obj_set_width(header, LV_PCT(100));
-    lv_obj_set_height(header, 64);
+    lv_obj_set_height(header, 40);
     lv_obj_set_layout(header, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(header, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    /* Left: title + magnetosphere legend (Правую текстовую легенду убрали) */
-    lv_obj_t *hleft = lv_obj_create(header);
-    lv_obj_remove_style_all(hleft);
-    lv_obj_set_flex_grow(hleft, 1);
-    lv_obj_set_height(hleft, LV_PCT(100));
-    lv_obj_set_layout(hleft, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(hleft, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(hleft, 2, 0);
-    lv_obj_set_flex_align(hleft, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    s_title_lbl = lv_label_create(hleft);
+    s_title_lbl = lv_label_create(header);
     lv_label_set_text(s_title_lbl, "Магнитные бури");
     lv_obj_set_style_text_font(s_title_lbl, &montserrat_24, 0);
     lv_obj_set_style_text_color(s_title_lbl, lv_color_white(), 0);
-
-    lv_obj_t *legend_row = lv_obj_create(hleft);
-    lv_obj_remove_style_all(legend_row);
-    lv_obj_set_width(legend_row, LV_PCT(100));
-    lv_obj_set_height(legend_row, LV_SIZE_CONTENT);
-    lv_obj_set_layout(legend_row, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(legend_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(legend_row, 8, 0);
-    lv_obj_set_flex_align(legend_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    struct { uint32_t c; const char *t; } items[] = {
-        { COL_CALM,    "спокойная" },
-        { COL_EXCITED, "возбужденная" },
-        { COL_STORM,   "магнитная буря" },
-    };
-    for (int i = 0; i < 3; i++) {
-        lv_obj_t *it = lv_obj_create(legend_row);
-        lv_obj_remove_style_all(it);
-        lv_obj_set_size(it, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_layout(it, LV_LAYOUT_FLEX);
-        lv_obj_set_flex_flow(it, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(it, 3, 0);
-        lv_obj_set_flex_align(it, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-        lv_obj_t *dot = lv_obj_create(it);
-        lv_obj_remove_style_all(dot);
-        lv_obj_set_size(dot, 8, 8);
-        lv_obj_set_style_bg_color(dot, lv_color_hex(items[i].c), 0);
-        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-
-        lv_obj_t *l = lv_label_create(it);
-        lv_label_set_text(l, items[i].t);
-        lv_obj_set_style_text_font(l, &montserrat_12, 0);
-        lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT_DIM), 0);
-    }
 
     /* ---- Chart row (с правой шкалой G5..G1) ---- */
     lv_obj_t *chart_row = lv_obj_create(s_root);
@@ -370,7 +326,7 @@ void ui_space_buri_init(void)
     lv_obj_t *drow = lv_obj_create(s_root);
     lv_obj_remove_style_all(drow);
     lv_obj_set_width(drow, LV_PCT(100));
-    lv_obj_set_height(drow, 16);
+    lv_obj_set_height(drow, 18);
     lv_obj_set_style_pad_left(drow, 22, 0);
     lv_obj_set_style_pad_right(drow, 24, 0);
     for (int i = 0; i < 3; i++) {
@@ -383,18 +339,18 @@ void ui_space_buri_init(void)
 
     /* ---- Close button ---- */
     lv_obj_t *back = lv_button_create(s_root);
-    lv_obj_set_size(back, 26, 26); 
-    lv_obj_set_style_radius(back, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(back, lv_color_hex(0x3B82F6), 0);
-    lv_obj_set_style_border_width(back, 0, 0);
-    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -4, 4); 
-    lv_obj_add_flag(back, LV_OBJ_FLAG_IGNORE_LAYOUT); /* Важно для угла */
+    lv_obj_set_size(back, 28, 28);
+    lv_obj_set_style_bg_opa(back, LV_OPA_10, 0);
+    lv_obj_set_style_radius(back, 8, 0);
+    lv_obj_set_style_border_width(back, 1, 0);
+    lv_obj_set_style_border_color(back, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(back, LV_OPA_20, 0);
+    lv_obj_set_style_text_color(back, lv_color_white(), 0);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -4, 4);
+    lv_obj_add_flag(back, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_obj_add_event_cb(back, close_cb, LV_EVENT_CLICKED, NULL);
-    
     lv_obj_t *bl = lv_label_create(back);
-    lv_label_set_text(bl, ICON_XMARK);
-    lv_obj_set_style_text_font(bl, &fa_solid_16, 0);
-    lv_obj_set_style_text_color(bl, lv_color_white(), 0);
+    lv_label_set_text(bl, LV_SYMBOL_CLOSE);
     lv_obj_center(bl);
 }
 
@@ -405,11 +361,8 @@ static void show_impl(int mode)
     load_data();
     update_bars_from_data();
     if (s_title_lbl) {
-        char tbuf[96];
-        snprintf(tbuf, sizeof(tbuf), "%s (UTC%+d)",
-                 (mode == 1) ? "Прогноз магнитных бурь" : "Магнитные бури",
-                 s_tz_h);
-        lv_label_set_text(s_title_lbl, tbuf);
+        lv_label_set_text(s_title_lbl,
+            (mode == 1) ? "Прогноз магнитных бурь" : "Магнитные бури");
     }
     {
         char dates[3][32];

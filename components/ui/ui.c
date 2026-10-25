@@ -7,6 +7,7 @@ static void forecast_btn_cb(lv_event_t *e);
 #include "ui_icons.h"
 #include "esp_log.h"
 #include <string.h>
+#include <time.h>
 #include "lvgl.h"
 
 static const char *TAG = "UI";
@@ -80,6 +81,10 @@ static lv_obj_t *s_lbl_date;
 static lv_obj_t *s_lbl_icon;
 static lv_obj_t *s_lbl_uvi;
 static lv_obj_t *s_lbl_temp;
+
+
+static lv_obj_t *s_uv_circle = NULL;
+static lv_obj_t *s_uv_dot = NULL;
 static lv_obj_t *s_alert_banner = NULL;
 static lv_obj_t *s_lbl_cond;
 static lv_obj_t *s_lbl_feels;
@@ -101,6 +106,7 @@ static lv_obj_t *s_lbl_press_val;
 static lv_obj_t *s_lbl_wind_val;
 static lv_obj_t *s_lbl_precip_val;
 static lv_obj_t *s_lbl_kp_val;
+static lv_obj_t *s_kp_circle = NULL;
 static lv_obj_t *s_kp_dot = NULL;
 static space_weather_t s_last_kp;
 
@@ -340,10 +346,8 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
     lv_obj_set_style_pad_gap(hero, 16, 0);
 
     
-    /* UV Index label (left of temp) */
-    s_lbl_uvi = make_label(hero, "UV: 0", &montserrat_16, lv_color_hex(0xFACC15));
-    lv_obj_add_flag(s_lbl_uvi, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_align(s_lbl_uvi, LV_ALIGN_LEFT_MID, 10, 0);s_lbl_temp = make_label(hero, "+7\xC2\xB0",
+    /* UV Index label moved to cards */
+s_lbl_temp = make_label(hero, "+7\xC2\xB0",
                             &montserrat_bold_80, lv_color_white());
 
     lv_obj_t *wcol = make_transparent(hero);
@@ -355,6 +359,9 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
 
     s_lbl_icon = make_label(wcol, ICON_SUN, &fa_solid_48, lv_color_hex(0xFFE066));
     s_lbl_cond  = make_label(wcol, S_CLOUDY, &montserrat_18, lv_color_white());
+    lv_label_set_long_mode(s_lbl_cond, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_lbl_cond, 160);
+    lv_obj_set_style_text_align(s_lbl_cond, LV_TEXT_ALIGN_CENTER, 0);
     s_lbl_feels = make_label(wcol, S_FEELS, &montserrat_16,
                                    lv_color_hex(0xA8C0D8));
 
@@ -398,8 +405,62 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
     build_card_ext(cards, x1, y1, cw, ch, S_HUMIDITY, &s_lbl_humid_val,  "78",   U_PERCENT, true);
     build_card_ext(cards, x2, y1, cw, ch, S_PRESSURE, &s_lbl_press_val,  "745",  U_MMHG, true);
     build_card_ext(cards, x3, y1, cw, ch, S_WIND,     &s_lbl_wind_val,   "3.2",  U_MS, false);
-    build_card_ext(cards, x1, y2, cw, ch, S_PRECIP,   &s_lbl_precip_val, "0.2",  U_MM, false);
-    build_card_ext(cards, x2, y2, cw, ch, S_KP, &s_lbl_kp_val, "0", "", true);
+    lv_obj_t *uv_card = make_card(cards);
+    lv_obj_set_size(uv_card, cw, ch);
+    lv_obj_set_pos(uv_card, x1, y2);
+    make_label(uv_card, "РЈР¤-РёРЅРґРµРєСЃ", &montserrat_16, lv_color_hex(0xB0C8E0));
+    
+    lv_obj_t *uv_row = make_transparent(uv_card);
+    lv_obj_set_flex_flow(uv_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(uv_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    
+    s_uv_circle = lv_obj_create(uv_row);
+    lv_obj_set_size(s_uv_circle, 34, 34);
+    lv_obj_set_style_radius(s_uv_circle, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_uv_circle, lv_color_hex(0x808080), 0); /* РЎРµСЂС‹Р№ РґРѕ Р·Р°РіСЂСѓР·РєРё */
+    lv_obj_set_style_bg_opa(s_uv_circle, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_uv_circle, 0, 0);
+    lv_obj_set_style_pad_all(s_uv_circle, 0, 0);
+    lv_obj_remove_flag(s_uv_circle, LV_OBJ_FLAG_SCROLLABLE);
+    
+    s_lbl_uvi = make_label(s_uv_circle, "0", &montserrat_24, lv_color_white());
+    lv_obj_center(s_lbl_uvi);
+
+    /* РЎРµСЂР°СЏ С‚РѕС‡РєР° РІ СѓРіР»Сѓ */
+    s_uv_dot = lv_obj_create(uv_card);
+    lv_obj_set_size(s_uv_dot, 6, 6);
+    lv_obj_set_style_radius(s_uv_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_uv_dot, lv_color_hex(0x808080), 0);
+    lv_obj_set_style_bg_opa(s_uv_dot, 255, 0);
+    lv_obj_set_style_border_width(s_uv_dot, 0, 0);
+    lv_obj_set_style_shadow_width(s_uv_dot, 0, 0);
+    lv_obj_remove_flag(s_uv_dot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_uv_dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_uv_dot, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_add_flag(s_uv_dot, LV_OBJ_FLAG_FLOATING);
+    lv_obj_align(s_uv_dot, LV_ALIGN_TOP_RIGHT, -4, 4);
+    lv_obj_t *kp_card = make_card(cards);
+    lv_obj_set_size(kp_card, cw, ch);
+    lv_obj_set_pos(kp_card, x2, y2);
+    make_label(kp_card, S_KP, &montserrat_16, lv_color_hex(0xB0C8E0));
+    
+    lv_obj_t *row = make_transparent(kp_card);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    
+    s_kp_circle = lv_obj_create(row);
+    lv_obj_set_size(s_kp_circle, 34, 34);
+    lv_obj_set_style_radius(s_kp_circle, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_kp_circle, lv_color_hex(0x00FF00), 0);
+    lv_obj_set_style_bg_opa(s_kp_circle, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_kp_circle, 0, 0);
+    lv_obj_set_style_pad_all(s_kp_circle, 0, 0);
+    lv_obj_remove_flag(s_kp_circle, LV_OBJ_FLAG_SCROLLABLE);
+    
+    s_lbl_kp_val = make_label(s_kp_circle, "0", &montserrat_24, lv_color_hex(0x000000));
+    lv_obj_center(s_lbl_kp_val);
+    
+    make_hint_dot(kp_card);
     if (s_dot_hint_n > 0) s_kp_dot = s_dot_hint[s_dot_hint_n - 1];
 
     /* Hooked to chart overlay: attach click handlers to humidity/pressure cards. */
@@ -441,7 +502,7 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
 
     lv_obj_t *badge = lv_obj_create(aqi_row);
     s_aqi_badge_main = badge;
-        lv_obj_set_size(badge, 26, 26);
+        lv_obj_set_size(badge, 34, 34);
     lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(badge, lv_color_hex(0x22C55E), 0);
     lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
@@ -449,13 +510,13 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
     lv_obj_set_style_pad_all(badge, 0, 0);
     lv_obj_remove_flag(badge, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_lbl_aqi_badge = make_label(badge, "42", &montserrat_14,
-                                        lv_color_hex(0x052E14));
+    s_lbl_aqi_badge = make_label(badge, "42", &montserrat_24, lv_color_hex(0x052E14));
     lv_obj_center(s_lbl_aqi_badge);
 
     s_lbl_aqi_status = make_label(aqi_row, S_GOOD, &montserrat_16,
                                           lv_color_hex(0x4ADE80));
     make_hint_dot(aqi);
+    enable_click_bubble_tree(aqi);
 }
 
 /* ---------- OWM icon mapping ---------- */
@@ -493,9 +554,36 @@ void ui_update_weather(const owm_weather_t *w)
     /* 1. Update UV Index */
     if (s_lbl_uvi) {
         char uv_buf[16];
-        snprintf(uv_buf, sizeof(uv_buf), "UV: %d", w->uvi);
+        snprintf(uv_buf, sizeof(uv_buf), "%d", w->uvi);
         lv_label_set_text(s_lbl_uvi, uv_buf);
-        lv_obj_add_flag(s_lbl_uvi, LV_OBJ_FLAG_HIDDEN);
+        
+        /* Р¦РІРµС‚ РїРѕ С€РєР°Р»Рµ Р’РћР—: 0-2 Р·РµР»С‘РЅС‹Р№, 3-5 Р¶С‘Р»С‚С‹Р№, 6-7 РѕСЂР°РЅР¶РµРІС‹Р№, 8+ РєСЂР°СЃРЅС‹Р№ */
+        uint32_t uv_col = 0x22C55E; /* Р—РµР»С‘РЅС‹Р№ */
+        lv_color_t txt_col = lv_color_hex(0x000000); /* Р§С‘СЂРЅС‹Р№ С‚РµРєСЃС‚ */
+        
+        if (w->uvi >= 8) {
+            uv_col = 0xEF4444; /* РљСЂР°СЃРЅС‹Р№ */
+            txt_col = lv_color_white();
+        } else if (w->uvi >= 6) {
+            uv_col = 0xFB923C; /* РћСЂР°РЅР¶РµРІС‹Р№ */
+            txt_col = lv_color_white();
+        } else if (w->uvi >= 3) {
+            uv_col = 0xFACC15; /* Р–С‘Р»С‚С‹Р№ */
+            txt_col = lv_color_hex(0x000000);
+        }
+        
+        if (s_uv_circle) {
+            lv_obj_set_style_bg_color(s_uv_circle, lv_color_hex(uv_col), 0);
+        }
+        lv_obj_set_style_text_color(s_lbl_uvi, txt_col, 0);
+
+        /* РўРѕС‡РєР° СЃС‚Р°РЅРѕРІРёС‚СЃСЏ Р·РµР»С‘РЅРѕР№, РєРѕРіРґР° РґР°РЅРЅС‹Рµ РїРѕР»СѓС‡РµРЅС‹ */
+        if (s_uv_dot) {
+            lv_obj_set_style_bg_color(s_uv_dot, lv_color_hex(0x00FF00), 0);
+            lv_obj_set_style_shadow_color(s_uv_dot, lv_color_hex(0x00FF00), 0);
+            lv_obj_set_style_shadow_width(s_uv_dot, 4, 0);
+            lv_obj_set_style_shadow_opa(s_uv_dot, LV_OPA_50, 0);
+        }
     }
 
     /* 2. Alert Banner */
@@ -529,8 +617,8 @@ void ui_update_weather(const owm_weather_t *w)
         uint32_t col = ui_aqi_get_color(s_last_weather.aqi);
         lv_color_t c = lv_color_hex(col);
         
-        // Обновляем цвет бейджа AQI на главном экране
-        // (Ищем его через родителя текста, если нет прямой переменной)
+        // РћР±РЅРѕРІР»СЏРµРј С†РІРµС‚ Р±РµР№РґР¶Р° AQI РЅР° РіР»Р°РІРЅРѕРј СЌРєСЂР°РЅРµ
+        // (РС‰РµРј РµРіРѕ С‡РµСЂРµР· СЂРѕРґРёС‚РµР»СЏ С‚РµРєСЃС‚Р°, РµСЃР»Рё РЅРµС‚ РїСЂСЏРјРѕР№ РїРµСЂРµРјРµРЅРЅРѕР№)
                 if (s_aqi_badge_main) {
             lv_obj_set_style_bg_color(s_aqi_badge_main, c, 0);
             lv_obj_set_style_shadow_color(s_aqi_badge_main, c, 0);
@@ -539,7 +627,7 @@ void ui_update_weather(const owm_weather_t *w)
         }
     }
     if (!w) return;
-    s_last_weather = *w; // Сохраняем для AQI
+    s_last_weather = *w; // РЎРѕС…СЂР°РЅСЏРµРј РґР»СЏ AQI
     if (w) s_last_weather = *w;
     if (!w) return;
     char buf[64];
@@ -548,6 +636,8 @@ void ui_update_weather(const owm_weather_t *w)
         snprintf(buf, sizeof(buf), "%+d\xC2\xB0", (int)(w->temp_c + (w->temp_c >= 0 ? 0.5f : -0.5f)));
         lv_label_set_text(s_lbl_temp, buf);
     }
+    
+    
     if (s_lbl_cond && w->condition[0]) {
         lv_label_set_text(s_lbl_cond, w->condition);
     }
@@ -573,7 +663,7 @@ void ui_update_weather(const owm_weather_t *w)
         snprintf(buf, sizeof(buf), "%.1f", w->precip_mm);
         lv_label_set_text(s_lbl_precip_val, buf);
     }
-    /* (visibility no longer shown — replaced by Kp card) */
+    /* (visibility no longer shown вЂ” replaced by Kp card) */
     if (s_lbl_aqi_badge) {
         snprintf(buf, sizeof(buf), "%d", w->aqi);
         lv_label_set_text(s_lbl_aqi_badge, buf);
@@ -638,7 +728,7 @@ static void build_alert_banner(void) {
     lv_obj_add_flag(s_alert_banner, LV_OBJ_FLAG_HIDDEN);
     
     lv_obj_t *lbl = lv_label_create(s_alert_banner);
-    lv_label_set_text(lbl, "Внимание!");
+    lv_label_set_text(lbl, "Р’РЅРёРјР°РЅРёРµ!");
     lv_obj_set_style_text_font(lbl, &montserrat_16, 0);
     lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
     lv_obj_center(lbl);
@@ -699,9 +789,19 @@ void ui_update_kp(const space_weather_t *sw)
         snprintf(buf, sizeof(buf), "%d", sw->kp);
         lv_label_set_text(s_lbl_kp_val, buf);
     }
+    uint32_t kp_col = sw->color;
+    if (kp_col == 0) {
+        if (sw->kp >= 5) kp_col = 0xFF0000;
+        else if (sw->kp >= 4) kp_col = 0xFFCC00;
+        else kp_col = 0x00FF00;
+    }
+    
+    if (s_kp_circle) {
+        lv_obj_set_style_bg_color(s_kp_circle, lv_color_hex(kp_col), 0);
+    }
     if (s_kp_dot) {
-        lv_obj_set_style_bg_color(s_kp_dot, lv_color_hex(0x00FF00), 0);
-        lv_obj_set_style_shadow_color(s_kp_dot, lv_color_hex(0x00FF00), 0);
+        lv_obj_set_style_bg_color(s_kp_dot, lv_color_hex(kp_col), 0);
+        lv_obj_set_style_shadow_color(s_kp_dot, lv_color_hex(kp_col), 0);
     }
 }
 
@@ -720,6 +820,7 @@ void ui_set_kp_dot_error(void)
 #include "esp_wifi.h"
 #include "wifi_manager.h"
 #include <string.h>
+#include <time.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -739,7 +840,6 @@ extern SemaphoreHandle_t s_lvgl_mutex;
 #define RU_CONNECT_BTN    "\xD0\x9F\xD0\xBE\xD0\xB4\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB8\xD1\x82\xD1\x8C"
 #define RU_SPACE_BTN      "\xD0\xBF\xD1\x80\xD0\xBE\xD0\xB1\xD0\xB5\xD0\xBB"
 
-typedef struct { char ssid[33]; bool secure; bool connected; } net_item_t;
 typedef struct { lv_obj_t *lbl; char ch; } key_ref_t;
 typedef struct {
     uint32_t gen;
@@ -747,8 +847,19 @@ typedef struct {
     wifi_scan_result_t results[WIFI_MAX_SCAN];
 } scan_payload_t;
 
+#define WIFI_ROWS_PER_PAGE 5
+
 static lv_obj_t *s_wifi_ovl  = NULL;
 static lv_obj_t *s_wifi_list = NULL;
+static lv_obj_t *s_wifi_lbl_page = NULL;
+static lv_obj_t *s_wifi_btn_prev = NULL;
+static lv_obj_t *s_wifi_btn_next = NULL;
+static int s_wifi_page = 0;
+static int s_wifi_total_pages = 1;
+
+static wifi_scan_result_t s_wifi_results[WIFI_MAX_SCAN];
+static uint16_t s_wifi_results_n = 0;
+static char s_wifi_conn_ssid[33] = {0};
 
 static lv_obj_t *s_confirm_ovl   = NULL;
 static lv_obj_t *s_confirm_title = NULL;
@@ -770,19 +881,24 @@ static bool s_pass_caps = false;
 static char s_pass_target_ssid[33];
 
 static volatile uint32_t s_scan_gen = 0;
-static net_item_t  s_net_items[WIFI_MAX_SCAN];
-static int         s_net_items_n = 0;
 static key_ref_t   s_keys[64];
 static int         s_keys_n = 0;
 
 static void net_clicked_cb(lv_event_t *e);
+static void wifi_refresh_list(void);
+static void wifi_prev_page_cb(lv_event_t *e) {
+    if (s_wifi_page > 0) { s_wifi_page--; wifi_refresh_list(); }
+}
+static void wifi_next_page_cb(lv_event_t *e) {
+    if (s_wifi_page < s_wifi_total_pages - 1) { s_wifi_page++; wifi_refresh_list(); }
+}
 static void show_confirm_forget(const char *ssid);
 
 static void pass_update_field(void)
 {
     if (s_pass_field_lbl) {
         if (s_pass_len == 0) {
-            lv_label_set_text(s_pass_field_lbl, "Введите пароль...");
+            lv_label_set_text(s_pass_field_lbl, "Р’РІРµРґРёС‚Рµ РїР°СЂРѕР»СЊ...");
             lv_obj_set_style_text_color(s_pass_field_lbl, lv_color_hex(0x808080), 0);
         } else {
             lv_label_set_text(s_pass_field_lbl, s_pass_buf);
@@ -798,7 +914,7 @@ static void pass_error_async_cb(void *arg)
 {
     if (s_pass_error_lbl) {
         if (s_pass_ovl) {
-            /* Возвращаем окно пароля на экран */
+            /* Р’РѕР·РІСЂР°С‰Р°РµРј РѕРєРЅРѕ РїР°СЂРѕР»СЏ РЅР° СЌРєСЂР°РЅ */
             lv_obj_remove_flag(s_pass_ovl, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(s_pass_ovl);
         }
@@ -808,14 +924,14 @@ static void pass_error_async_cb(void *arg)
 
 static void wifi_connect_success_cb(void *arg)
 {
-    ESP_LOGI("UI", ">>> wifi_connect_success_cb: СКРЫВАЕМ ОКНА <<<");
+    ESP_LOGI("UI", ">>> wifi_connect_success_cb: РЎРљР Р«Р’РђР•Рњ РћРљРќРђ <<<");
     if (s_pass_ovl) lv_obj_add_flag(s_pass_ovl, LV_OBJ_FLAG_HIDDEN);
     if (s_wifi_ovl) lv_obj_add_flag(s_wifi_ovl, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ui_wifi_connect_success(void)
 {
-    ESP_LOGI("UI", ">>> ui_wifi_connect_success ВЫЗВАНА <<<");
+    ESP_LOGI("UI", ">>> ui_wifi_connect_success Р’Р«Р—Р’РђРќРђ <<<");
     if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
         lv_async_call(wifi_connect_success_cb, NULL);
         xSemaphoreGive(s_lvgl_mutex);
@@ -916,24 +1032,53 @@ static void create_wifi_overlay(void)
 
     s_wifi_list = lv_obj_create(s_wifi_ovl);
     lv_obj_set_width(s_wifi_list, LV_PCT(100));
-    lv_obj_set_height(s_wifi_list, 280); /* Фиксируем высоту под заголовком */
-    lv_obj_align(s_wifi_list, LV_ALIGN_TOP_MID, 0, 36); /* Сдвигаем вниз на 36px (высота заголовка) */
+    lv_obj_set_height(s_wifi_list, 244); /* 280 - 36 РґР»СЏ РЅР°РІРёРіР°С†РёРё */
+    lv_obj_align(s_wifi_list, LV_ALIGN_TOP_MID, 0, 36);
     lv_obj_set_flex_flow(s_wifi_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(s_wifi_list, 5, 0);
     lv_obj_set_style_pad_column(s_wifi_list, 5, 0);
     lv_obj_set_style_pad_all(s_wifi_list, 0, 0);
     lv_obj_set_style_bg_opa(s_wifi_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_wifi_list, 0, 0);
-    lv_obj_set_scroll_dir(s_wifi_list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(s_wifi_list, LV_SCROLLBAR_MODE_AUTO);
-    /* Место справа под скроллбар — строки не наезжают */
-    lv_obj_set_style_pad_right(s_wifi_list, 14, 0);
-    /* Стилизация самого скроллбара: тонкий, полупрозрачный */
-    lv_obj_set_style_width(s_wifi_list, 4, LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_color(s_wifi_list, lv_color_hex(0x7FD4FF), LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_opa(s_wifi_list, LV_OPA_50, LV_PART_SCROLLBAR);
-    lv_obj_set_style_radius(s_wifi_list, 2, LV_PART_SCROLLBAR);
-    lv_obj_set_style_pad_right(s_wifi_list, 2, LV_PART_SCROLLBAR);
+    lv_obj_remove_flag(s_wifi_list, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* РџР°РЅРµР»СЊ РЅР°РІРёРіР°С†РёРё */
+    lv_obj_t *nav = lv_obj_create(s_wifi_ovl);
+    lv_obj_remove_style_all(nav);
+    lv_obj_set_width(nav, LV_PCT(100));
+    lv_obj_set_height(nav, 36);
+    lv_obj_align(nav, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_flex_flow(nav, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(nav, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    s_wifi_btn_prev = lv_button_create(nav);
+    lv_obj_set_size(s_wifi_btn_prev, 100, 32);
+    lv_obj_set_style_bg_color(s_wifi_btn_prev, lv_color_hex(0x3B82F6), 0);
+    lv_obj_set_style_radius(s_wifi_btn_prev, 8, 0);
+    lv_obj_set_style_border_width(s_wifi_btn_prev, 0, 0);
+    lv_obj_add_event_cb(s_wifi_btn_prev, wifi_prev_page_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *pl = lv_label_create(s_wifi_btn_prev);
+    lv_label_set_text(pl, "<");
+    lv_obj_set_style_text_font(pl, &montserrat_24, 0);
+    lv_obj_set_style_text_color(pl, lv_color_white(), 0);
+    lv_obj_center(pl);
+
+    s_wifi_lbl_page = lv_label_create(nav);
+    lv_label_set_text(s_wifi_lbl_page, "1/1");
+    lv_obj_set_style_text_font(s_wifi_lbl_page, &jetbrains_mono_14, 0);
+    lv_obj_set_style_text_color(s_wifi_lbl_page, lv_color_hex(0xCCCCCC), 0);
+
+    s_wifi_btn_next = lv_button_create(nav);
+    lv_obj_set_size(s_wifi_btn_next, 100, 32);
+    lv_obj_set_style_bg_color(s_wifi_btn_next, lv_color_hex(0x3B82F6), 0);
+    lv_obj_set_style_radius(s_wifi_btn_next, 8, 0);
+    lv_obj_set_style_border_width(s_wifi_btn_next, 0, 0);
+    lv_obj_add_event_cb(s_wifi_btn_next, wifi_next_page_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *nl = lv_label_create(s_wifi_btn_next);
+    lv_label_set_text(nl, ">");
+    lv_obj_set_style_text_font(nl, &montserrat_24, 0);
+    lv_obj_set_style_text_color(nl, lv_color_white(), 0);
+    lv_obj_center(nl);
 }
 
 /* ---------- Forecast overlay ---------- */
@@ -1009,7 +1154,7 @@ static void create_forecast_overlay(void)
         lv_obj_set_style_border_width(tg, 0, 0);
         lv_obj_remove_flag(tg, LV_OBJ_FLAG_SCROLLABLE);
 
-        /* Колонка с подписями днём/ночью */
+        /* РљРѕР»РѕРЅРєР° СЃ РїРѕРґРїРёСЃСЏРјРё РґРЅС‘Рј/РЅРѕС‡СЊСЋ */
         lv_obj_t *tg_labels = lv_obj_create(tg);
         lv_obj_set_size(tg_labels, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(tg_labels, LV_FLEX_FLOW_COLUMN);
@@ -1029,13 +1174,13 @@ static void create_forecast_overlay(void)
         lv_obj_set_style_text_color(s_forecast_rows[i].lbl_temp_night, lv_color_hex(0xCFE3F2), 0);
         lv_label_set_text(s_forecast_rows[i].lbl_temp_night, "\xD0\xBD\xD0\xBE\xD1\x87\xD1\x8C\xD1\x8E");
 
-        /* Объединенная температура */
+        /* РћР±СЉРµРґРёРЅРµРЅРЅР°СЏ С‚РµРјРїРµСЂР°С‚СѓСЂР° */
         s_forecast_rows[i].lbl_temp_val = lv_label_create(tg);
         lv_obj_set_style_text_font(s_forecast_rows[i].lbl_temp_val, &jetbrains_mono_18, 0);
         lv_obj_set_style_text_color(s_forecast_rows[i].lbl_temp_val, lv_color_white(), 0);
         lv_label_set_text(s_forecast_rows[i].lbl_temp_val, "+16/+9");
 
-        /* Правая группа */
+        /* РџСЂР°РІР°СЏ РіСЂСѓРїРїР° */
         lv_obj_t *rg = lv_obj_create(row);
         lv_obj_set_size(rg, 170, LV_PCT(100));
         lv_obj_set_flex_flow(rg, LV_FLEX_FLOW_ROW);
@@ -1046,7 +1191,7 @@ static void create_forecast_overlay(void)
         lv_obj_set_style_border_width(rg, 0, 0);
         lv_obj_remove_flag(rg, LV_OBJ_FLAG_SCROLLABLE);
 
-        /* Осадки */
+        /* РћСЃР°РґРєРё */
         lv_obj_t *pg = lv_obj_create(rg);
         lv_obj_set_size(pg, LV_SIZE_CONTENT, LV_PCT(100));
         lv_obj_set_flex_flow(pg, LV_FLEX_FLOW_ROW);
@@ -1061,7 +1206,7 @@ static void create_forecast_overlay(void)
         lv_obj_set_style_text_font(s_forecast_rows[i].lbl_precip, &jetbrains_mono_18, 0);
         lv_obj_set_style_text_color(s_forecast_rows[i].lbl_precip, lv_color_hex(0xA5D8FF), 0);
 
-        /* Влажность */
+        /* Р’Р»Р°Р¶РЅРѕСЃС‚СЊ */
         lv_obj_t *hg = lv_obj_create(rg);
         lv_obj_set_size(hg, LV_SIZE_CONTENT, LV_PCT(100));
         lv_obj_set_flex_flow(hg, LV_FLEX_FLOW_ROW);
@@ -1076,7 +1221,7 @@ static void create_forecast_overlay(void)
         lv_obj_set_style_text_font(s_forecast_rows[i].lbl_humidity, &jetbrains_mono_18, 0);
         lv_obj_set_style_text_color(s_forecast_rows[i].lbl_humidity, lv_color_hex(0x7EE7FF), 0);
 
-        /* Ветер */
+        /* Р’РµС‚РµСЂ */
         lv_obj_t *wg = lv_obj_create(rg);
         lv_obj_set_size(wg, LV_SIZE_CONTENT, LV_PCT(100));
         lv_obj_set_flex_flow(wg, LV_FLEX_FLOW_ROW);
@@ -1129,7 +1274,7 @@ static void forecast_populate_cb(void *arg)
                         lv_obj_set_style_text_color(r->icon_precip, lv_color_hex(0x808080), 0);
                         lv_obj_set_style_text_color(r->lbl_precip, lv_color_hex(0x808080), 0);
                     } else if (d->precip <= 50) {
-                        /* Легкий дождь (1-50%): обычная туча, но голубая (т.к. иконки с 1 каплей нет в Free-версии) */
+                        /* Р›РµРіРєРёР№ РґРѕР¶РґСЊ (1-50%): РѕР±С‹С‡РЅР°СЏ С‚СѓС‡Р°, РЅРѕ РіРѕР»СѓР±Р°СЏ (С‚.Рє. РёРєРѕРЅРєРё СЃ 1 РєР°РїР»РµР№ РЅРµС‚ РІ Free-РІРµСЂСЃРёРё) */
                         lv_label_set_text(r->icon_precip, ICON_CLOUD);
                         lv_obj_set_style_text_color(r->icon_precip, lv_color_hex(0xA5D8FF), 0);
                         lv_obj_set_style_text_color(r->lbl_precip, lv_color_hex(0xA5D8FF), 0);
@@ -1247,15 +1392,8 @@ static void create_signal_bars(lv_obj_t *parent, int bars, bool connected)
     }
 }
 
-static void create_net_item(lv_obj_t *parent, const wifi_scan_result_t *ap, bool connected)
+static void create_net_item(lv_obj_t *parent, const wifi_scan_result_t *ap, bool connected, int global_idx)
 {
-    if (s_net_items_n >= WIFI_MAX_SCAN) return;
-    int idx = s_net_items_n++;
-    strncpy(s_net_items[idx].ssid, ap->ssid, 32);
-    s_net_items[idx].ssid[32] = 0;
-    s_net_items[idx].secure    = ap->secure;
-    s_net_items[idx].connected = connected;
-
     int bars = rssi_to_bars(ap->rssi);
 
     lv_obj_t *row = lv_obj_create(parent);
@@ -1275,7 +1413,7 @@ static void create_net_item(lv_obj_t *parent, const wifi_scan_result_t *ap, bool
     lv_obj_set_style_radius(row, 8, 0);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(row, net_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
+    lv_obj_add_event_cb(row, net_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)global_idx);
 
     create_signal_bars(row, bars, connected);
 
@@ -1323,11 +1461,33 @@ static void create_net_item(lv_obj_t *parent, const wifi_scan_result_t *ap, bool
                                                : lv_color_hex(0x666E80), 0);
 }
 
-static void wifi_list_populate(const wifi_scan_result_t *res, uint16_t n, const char *conn)
+static void wifi_refresh_list(void)
 {
-    s_net_items_n = 0;
     lv_obj_clean(s_wifi_list);
-    if (!res || n == 0) {
+
+    s_wifi_total_pages = (s_wifi_results_n + WIFI_ROWS_PER_PAGE - 1) / WIFI_ROWS_PER_PAGE;
+    if (s_wifi_total_pages < 1) s_wifi_total_pages = 1;
+    if (s_wifi_page >= s_wifi_total_pages) s_wifi_page = s_wifi_total_pages - 1;
+
+    if (s_wifi_lbl_page) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%d/%d", s_wifi_page + 1, s_wifi_total_pages);
+        lv_label_set_text(s_wifi_lbl_page, buf);
+    }
+    if (s_wifi_btn_prev) {
+        bool on = (s_wifi_page > 0);
+        lv_obj_set_style_opa(s_wifi_btn_prev, on ? LV_OPA_COVER : LV_OPA_30, 0);
+        if (on) lv_obj_remove_state(s_wifi_btn_prev, LV_STATE_DISABLED);
+        else    lv_obj_add_state(s_wifi_btn_prev, LV_STATE_DISABLED);
+    }
+    if (s_wifi_btn_next) {
+        bool on = (s_wifi_page < s_wifi_total_pages - 1);
+        lv_obj_set_style_opa(s_wifi_btn_next, on ? LV_OPA_COVER : LV_OPA_30, 0);
+        if (on) lv_obj_remove_state(s_wifi_btn_next, LV_STATE_DISABLED);
+        else    lv_obj_add_state(s_wifi_btn_next, LV_STATE_DISABLED);
+    }
+
+    if (s_wifi_results_n == 0) {
         lv_obj_t *e = lv_label_create(s_wifi_list);
         lv_label_set_text(e, RU_NO_NETS);
         lv_obj_set_style_text_font(e, &montserrat_14, 0);
@@ -1335,9 +1495,14 @@ static void wifi_list_populate(const wifi_scan_result_t *res, uint16_t n, const 
         lv_obj_center(e);
         return;
     }
-    for (uint16_t i = 0; i < n && i < 10; i++) {
-        bool is_conn = (conn && strcmp(res[i].ssid, conn) == 0);
-        create_net_item(s_wifi_list, &res[i], is_conn);
+
+    int start = s_wifi_page * WIFI_ROWS_PER_PAGE;
+    int end = start + WIFI_ROWS_PER_PAGE;
+    if (end > s_wifi_results_n) end = s_wifi_results_n;
+
+    for (int i = start; i < end; i++) {
+        bool is_conn = (s_wifi_conn_ssid[0] && strcmp(s_wifi_results[i].ssid, s_wifi_conn_ssid) == 0);
+        create_net_item(s_wifi_list, &s_wifi_results[i], is_conn, i);
     }
 }
 
@@ -1345,7 +1510,20 @@ static void wifi_scan_apply(void *arg)
 {
     scan_payload_t *pl = (scan_payload_t *)arg;
     if (pl->gen == s_scan_gen) {
-        wifi_list_populate(pl->results, pl->count, wifi_manager_get_connected_ssid());
+        s_wifi_results_n = pl->count;
+        if (s_wifi_results_n > WIFI_MAX_SCAN) s_wifi_results_n = WIFI_MAX_SCAN;
+        memcpy(s_wifi_results, pl->results, s_wifi_results_n * sizeof(wifi_scan_result_t));
+        
+        const char *conn = wifi_manager_get_connected_ssid();
+        if (conn) {
+            strncpy(s_wifi_conn_ssid, conn, 32);
+            s_wifi_conn_ssid[32] = 0;
+        } else {
+            s_wifi_conn_ssid[0] = 0;
+        }
+        
+        s_wifi_page = 0;
+        wifi_refresh_list();
     }
     free(pl);
 }
@@ -1375,6 +1553,7 @@ void ui_wifi_overlay_open(void)
     if (!s_wifi_ovl) return;
     lv_obj_clear_flag(s_wifi_ovl, LV_OBJ_FLAG_HIDDEN);
 
+    s_wifi_page = 0;
     lv_obj_clean(s_wifi_list);
     lv_obj_t *scan = lv_label_create(s_wifi_list);
     lv_label_set_text(scan, RU_SCANNING);
@@ -1416,8 +1595,8 @@ static void confirm_delete_cb(lv_event_t *e)
     }
     lv_obj_add_flag(s_confirm_ovl, LV_OBJ_FLAG_HIDDEN);
     
-    /* Ждем 600 мс, пока forget_worker завершит работу с драйвером Wi-Fi, 
-       затем переоткрываем окно и запускаем сканирование */
+    /* Р–РґРµРј 600 РјСЃ, РїРѕРєР° forget_worker Р·Р°РІРµСЂС€РёС‚ СЂР°Р±РѕС‚Сѓ СЃ РґСЂР°Р№РІРµСЂРѕРј Wi-Fi, 
+       Р·Р°С‚РµРј РїРµСЂРµРѕС‚РєСЂС‹РІР°РµРј РѕРєРЅРѕ Рё Р·Р°РїСѓСЃРєР°РµРј СЃРєР°РЅРёСЂРѕРІР°РЅРёРµ */
     lv_timer_create(reopen_wifi_timer_cb, 600, NULL);
 }
 
@@ -1561,10 +1740,10 @@ static void key_hyphen_cb(lv_event_t *e) { if (s_pass_len < 63) { s_pass_buf[s_p
 static void key_dot_cb(lv_event_t *e)    { if (s_pass_len < 63) { s_pass_buf[s_pass_len++] = '.'; s_pass_buf[s_pass_len] = 0; } pass_update_field(); }
 static void key_ok_cb(lv_event_t *e)
 {
-    /* Скрываем окно ввода пароля, чтобы показать список сетей */
+    /* РЎРєСЂС‹РІР°РµРј РѕРєРЅРѕ РІРІРѕРґР° РїР°СЂРѕР»СЏ, С‡С‚РѕР±С‹ РїРѕРєР°Р·Р°С‚СЊ СЃРїРёСЃРѕРє СЃРµС‚РµР№ */
     if (s_pass_ovl) lv_obj_add_flag(s_pass_ovl, LV_OBJ_FLAG_HIDDEN);
     
-    /* Отправляем пароль в Wi-Fi менеджер */
+    /* РћС‚РїСЂР°РІР»СЏРµРј РїР°СЂРѕР»СЊ РІ Wi-Fi РјРµРЅРµРґР¶РµСЂ */
     wifi_manager_connect(s_pass_target_ssid, s_pass_buf);
 }
 
@@ -1654,13 +1833,13 @@ static void create_pass_overlay(void)
     lv_label_set_text(s_pass_field_lbl, "");
 
     s_pass_error_lbl = lv_label_create(s_pass_ovl);
-    /* Разделяем текст на две строки с помощью \n */
+    /* Р Р°Р·РґРµР»СЏРµРј С‚РµРєСЃС‚ РЅР° РґРІРµ СЃС‚СЂРѕРєРё СЃ РїРѕРјРѕС‰СЊСЋ \n */
     lv_label_set_text(s_pass_error_lbl, "\xD0\x9D\xD0\xB5\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBD\xD1\x8B\xD0\xB9\n\xD0\xBF\xD0\xB0\xD1\x80\xD0\xBE\xD0\xBB\xD1\x8C");
     lv_obj_set_style_text_font(s_pass_error_lbl, &montserrat_14, 0);
     lv_obj_set_style_text_color(s_pass_error_lbl, lv_color_hex(0xEF4444), 0);
     lv_obj_add_flag(s_pass_error_lbl, LV_OBJ_FLAG_FLOATING);
     lv_obj_align(s_pass_error_lbl, LV_ALIGN_TOP_LEFT, 14, 14);
-    lv_obj_clear_flag(s_pass_error_lbl, LV_OBJ_FLAG_CLICKABLE); /* Не перекрывает кнопки */
+    lv_obj_clear_flag(s_pass_error_lbl, LV_OBJ_FLAG_CLICKABLE); /* РќРµ РїРµСЂРµРєСЂС‹РІР°РµС‚ РєРЅРѕРїРєРё */
     lv_obj_add_flag(s_pass_error_lbl, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *kb = lv_obj_create(s_pass_ovl);
@@ -1771,14 +1950,17 @@ static void show_password_for(const char *ssid)
 static void net_clicked_cb(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx < 0 || idx >= s_net_items_n) return;
-    net_item_t *it = &s_net_items[idx];
-    if (it->connected) {
-        show_confirm_forget(it->ssid);
-    } else if (!it->secure) {
-        wifi_manager_connect(it->ssid, "");
+    if (idx < 0 || idx >= s_wifi_results_n) return;
+    
+    wifi_scan_result_t *ap = &s_wifi_results[idx];
+    bool connected = (s_wifi_conn_ssid[0] && strcmp(ap->ssid, s_wifi_conn_ssid) == 0);
+    
+    if (connected) {
+        show_confirm_forget(ap->ssid);
+    } else if (!ap->secure) {
+        wifi_manager_connect(ap->ssid, "");
         ui_wifi_overlay_close();
     } else {
-        show_password_for(it->ssid);
+        show_password_for(ap->ssid);
     }
 }

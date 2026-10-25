@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <stdbool.h>
 #include "esp_err.h"
@@ -29,6 +29,8 @@ typedef struct {
     char  condition[48];     /* OWM description, UTF-8, capitalized */
     char  icon_code[8];      /* "01d", "02n", ... */
     char  city[48];
+    int64_t sunrise;
+    int64_t sunset;
 } owm_weather_t;
 
 /* Структура для истории графиков */

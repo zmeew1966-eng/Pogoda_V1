@@ -153,7 +153,7 @@ static void weather_task(void *arg)
             last_fetch_us = now_us;
         }
 
-        /* Space weather (Kp index) � refresh every hour, independent of OWM */
+        /* Space weather (Kp index) пїЅ refresh every hour, independent of OWM */
         static int64_t last_space_us = 0;
         bool space_stale = conn && (last_space_us == 0 ||
                                     (now_us - last_space_us) >= 3600LL * 1000000LL);

@@ -1,4 +1,4 @@
-﻿#include "ui_brightness.h"
+#include "ui_brightness.h"
 #include <stdio.h>
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -54,15 +54,19 @@ static void nvs_writer_task(void *arg) {
     }
 }
 
-/* Сохранение по кнопке "ОК" */
+/* Закрытие окна (сохранение уже произошло по RELASED) */
 static void save_btn_cb(lv_event_t *e) {
     (void)e;
-    s_pending_brightness = lv_slider_get_value(s_slider);
     ui_brightness_hide();
-    
-    /* Отправляем уведомление фоновой задаче */
+}
+
+/* Сохранение при отпускании ползунка (как у громкости) */
+static void slider_release_cb(lv_event_t *e) {
+    (void)e;
+    s_pending_brightness = lv_slider_get_value(s_slider);
     if (s_nvs_task_handle) {
         xTaskNotifyGive(s_nvs_task_handle);
+        ESP_LOGI(TAG, "Brightness released, saving %d%%", s_pending_brightness);
     }
 }
 
@@ -154,6 +158,7 @@ void ui_brightness_init(void) {
     lv_obj_set_style_bg_color(s_slider, lv_color_hex(0xFFFFFF), LV_PART_KNOB);
 
     lv_obj_add_event_cb(s_slider, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_slider, slider_release_cb, LV_EVENT_RELEASED, NULL);
 
     /* Кнопка "ОК" */
     lv_obj_t *ok_btn = lv_btn_create(panel);
@@ -163,7 +168,7 @@ void ui_brightness_init(void) {
     lv_obj_add_event_cb(ok_btn, save_btn_cb, LV_EVENT_CLICKED, NULL);
     
     lv_obj_t *ok_lbl = lv_label_create(ok_btn);
-    lv_label_set_text(ok_lbl, "OK");
+    lv_label_set_text(ok_lbl, "Готово");
     lv_obj_set_style_text_font(ok_lbl, &montserrat_16, 0);
     lv_obj_center(ok_lbl);
 }

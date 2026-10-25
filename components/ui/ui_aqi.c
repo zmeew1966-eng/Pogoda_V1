@@ -1,4 +1,4 @@
-﻿#include "ui_aqi.h"
+#include "ui_aqi.h"
 #include "esp_log.h"
 extern const lv_font_t montserrat_12;
 extern const lv_font_t montserrat_14;

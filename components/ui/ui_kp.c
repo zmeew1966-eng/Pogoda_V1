@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "ui_space_buri.h"
 #include "ui_space_month.h"
+#include "ui_space_sun.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -33,7 +34,7 @@ static void close_cb(lv_event_t *e) { (void)e; ui_kp_hide(); }
 static void card_buri_cb(lv_event_t *e)       { (void)e; ui_space_buri_show(); }
 static void card_buri_month_cb(lv_event_t *e) { (void)e; ui_space_month_show(); }
 static void card_forecast_cb(lv_event_t *e)   { (void)e; ui_space_fc_show(); }
-static void card_sun_cb(lv_event_t *e)        { (void)e; ESP_LOGI("KP_UI", "Tap: solar_activity"); }
+static void card_sun_cb(lv_event_t *e) { (void)e; ui_space_sun_show(); }
 
 /* --- Info card factory: button + centered wrapping title --- */
 static lv_obj_t *create_info_card(lv_obj_t *parent, const char *title, lv_event_cb_t cb)
@@ -97,7 +98,7 @@ void ui_kp_init(void)
     /* Spacer слева для центрирования заголовка */
     lv_obj_t *spacer = lv_obj_create(head);
     lv_obj_remove_style_all(spacer);
-    lv_obj_set_size(spacer, 32, 32);
+    lv_obj_set_size(spacer, 28, 28);
     lv_obj_remove_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t *title = lv_label_create(head);
@@ -109,15 +110,16 @@ void ui_kp_init(void)
 
     /* Кнопка закрытия (крестик справа) */
     lv_obj_t *back = lv_button_create(head);
-    lv_obj_set_size(back, 32, 32);
-    lv_obj_set_style_radius(back, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(back, lv_color_hex(0x3B82F6), 0);
-    lv_obj_set_style_border_width(back, 0, 0);
+    lv_obj_set_size(back, 28, 28);
+    lv_obj_set_style_bg_opa(back, LV_OPA_10, 0);
+    lv_obj_set_style_radius(back, 8, 0);
+    lv_obj_set_style_border_width(back, 1, 0);
+    lv_obj_set_style_border_color(back, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(back, LV_OPA_20, 0);
+    lv_obj_set_style_text_color(back, lv_color_white(), 0);
     lv_obj_add_event_cb(back, close_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *bl = lv_label_create(back);
-    lv_label_set_text(bl, ICON_XMARK);
-    lv_obj_set_style_text_font(bl, &fa_solid_24, 0); /* FontAwesome ��� ������ */
-    lv_obj_set_style_text_color(bl, lv_color_white(), 0);
+    lv_label_set_text(bl, LV_SYMBOL_CLOSE);
     lv_obj_center(bl);
 
     /* Badge */

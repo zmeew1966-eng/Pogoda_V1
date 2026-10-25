@@ -1,4 +1,4 @@
-﻿#include "owm_client.h"
+#include "owm_client.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_crt_bundle.h"
@@ -194,7 +194,17 @@ esp_err_t owm_client_fetch_by_coord(const char *api_key, double lat, double lon,
             cJSON *name = cJSON_GetObjectItem(root, "name");
             if (cJSON_IsString(name)) strncpy(out->city, name->valuestring, sizeof(out->city) - 1);
             
-            cJSON_Delete(root);
+            
+    /* Parse sunrise/sunset */
+    cJSON *sys = cJSON_GetObjectItem(root, "sys");
+    if (sys) {
+        cJSON *sr = cJSON_GetObjectItem(sys, "sunrise");
+        cJSON *ss = cJSON_GetObjectItem(sys, "sunset");
+        if (sr) out->sunrise = (int64_t)sr->valueint;
+        if (ss) out->sunset = (int64_t)ss->valueint;
+    }
+
+    cJSON_Delete(root);
         }
     }
     free(body);

@@ -44,19 +44,19 @@ typedef struct {
 
 static const metric_desc_t s_metrics[UI_CHART_METRIC_COUNT] = {
     [UI_CHART_METRIC_HUMIDITY] = {
-        .title       = "Влажность",
-        .legend_name = "относительная влажность",
+        .title       = "Р’Р»Р°Р¶РЅРѕСЃС‚СЊ",
+        .legend_name = "РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅР°СЏ РІР»Р°Р¶РЅРѕСЃС‚СЊ",
         .unit        = "%",
-        .color_hex   = 0xffffff,
+        .color_hex   = 0x38BDF8, /* Р“РѕР»СѓР±РѕР№ */
         .y_min       = 0,
         .y_max       = 100,
         .y_ticks     = { 0, 25, 50, 75, 100 },
     },
     [UI_CHART_METRIC_PRESSURE] = {
-        .title       = "Давление",
-        .legend_name = "атмосферное давление",
-        .unit        = "мм рт.ст.",
-        .color_hex   = 0xffffff,
+        .title       = "Р”Р°РІР»РµРЅРёРµ",
+        .legend_name = "Р°С‚РјРѕСЃС„РµСЂРЅРѕРµ РґР°РІР»РµРЅРёРµ",
+        .unit        = "РјРј СЂС‚.СЃС‚.",
+        .color_hex   = 0x22C55E, /* Р—РµР»РµРЅС‹Р№ */
         .y_min       = 720,
         .y_max       = 790,
         .y_ticks     = { 720, 737, 755, 772, 790 },
@@ -76,6 +76,13 @@ static lv_obj_t         *s_legend_stats;
 static int32_t s_hist_count = 0;
 static TaskHandle_t s_chart_nvs_task = NULL;
 static ui_chart_metric_t s_current_metric = UI_CHART_METRIC_HUMIDITY;
+
+/* Guide lines overlay (analogous to ui_space_buri.c) */
+#define CHART_G_LINES 5
+#define CHART_V_LINES 4
+static lv_obj_t *s_g_line[CHART_G_LINES];
+static lv_obj_t *s_v_line[CHART_V_LINES];
+static lv_obj_t *s_axis_x;
 
 
 
@@ -99,6 +106,76 @@ static void style_chart(lv_obj_t *chart, uint32_t color_hex)
     lv_obj_set_style_bg_color(chart, lv_color_hex(color_hex), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_border_width(chart, 0, LV_PART_INDICATOR);
+}
+
+static void chart_layout_lines(void)
+{
+    if (!s_chart) return;
+    int32_t cw = lv_obj_get_content_width(s_chart);
+    int32_t ch = lv_obj_get_content_height(s_chart);
+    if (cw <= 0 || ch <= 0) return;
+
+    const metric_desc_t *m = &s_metrics[s_current_metric];
+    int32_t span = m->y_max - m->y_min;
+    if (span <= 0) span = 1;
+
+    /* Horizontal guide lines aligned with y-tick labels */
+    for (int i = 0; i < CHART_G_LINES; i++) {
+        int32_t v = m->y_ticks[i];
+        int y = ch - (int)(((int64_t)ch * (v - m->y_min)) / span);
+        if (y < 0) y = 0;
+        if (y >= ch) y = ch - 1;
+        lv_obj_set_pos(s_g_line[i], 0, y);
+        lv_obj_set_size(s_g_line[i], cw, 1);
+    }
+
+    /* Vertical separators: left edge, day1/day2 split, day2/day3 split, right edge */
+    int xs[CHART_V_LINES] = { 0, cw / 3, (2 * cw) / 3, cw - 1 };
+    for (int i = 0; i < CHART_V_LINES; i++) {
+        lv_obj_set_pos(s_v_line[i], xs[i], 0);
+        lv_obj_set_size(s_v_line[i], 1, ch);
+    }
+
+    /* X-axis: bottom horizontal white line (1px) */
+    if (s_axis_x) {
+        lv_obj_set_pos(s_axis_x, 0, ch - 1);
+        lv_obj_set_size(s_axis_x, cw, 1);
+    }
+}
+
+static void chart_layout_cb(lv_event_t *e) { (void)e; chart_layout_lines(); }
+
+static void draw_event_cb(lv_event_t *e) {
+    lv_obj_t *chart = lv_event_get_target(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    
+    lv_area_t content_coords;
+    lv_obj_get_content_coords(chart, &content_coords);
+    int32_t bottom_y = content_coords.y2;
+    int32_t cw = lv_obj_get_content_width(chart);
+    
+    const metric_desc_t *m = &s_metrics[s_current_metric];
+    
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_color = lv_color_hex(m->color_hex);
+    dsc.bg_opa = LV_OPA_40;
+    
+    for (int x = 0; x < cw; x++) {
+        int i = (x * CHART_POINTS) / cw;
+        if (i >= CHART_POINTS) i = CHART_POINTS - 1;
+        
+        lv_point_t p;
+        lv_chart_get_point_pos_by_id(chart, s_series, i, &p);
+        
+        lv_area_t rect_area;
+        rect_area.x1 = content_coords.x1 + x;
+        rect_area.x2 = rect_area.x1;
+        rect_area.y1 = content_coords.y1 + p.y;
+        rect_area.y2 = bottom_y;
+        
+        lv_draw_rect(layer, &dsc, &rect_area);
+    }
 }
 
 static void apply_metric(ui_chart_metric_t metric)
@@ -131,7 +208,7 @@ static void apply_metric(ui_chart_metric_t metric)
     }
 
         if (s_hist_count == 0) {
-        snprintf(buf, sizeof(buf), "нет данных");
+        snprintf(buf, sizeof(buf), "РЅРµС‚ РґР°РЅРЅС‹С…");
         lv_label_set_text(s_legend_stats, buf);
         return;
     }
@@ -144,12 +221,13 @@ static void apply_metric(ui_chart_metric_t metric)
         cnt++;
     }
     if (cnt > 0) {
-        snprintf(buf, sizeof(buf), "мин %d | макс %d | ср %d %s",
+        snprintf(buf, sizeof(buf), "РјРёРЅ %d | РјР°РєСЃ %d | СЃСЂ %d %s",
                  (int)vmin, (int)vmax, (int)(sum / cnt), m->unit);
     } else {
-        snprintf(buf, sizeof(buf), "нет данных");
+        snprintf(buf, sizeof(buf), "РЅРµС‚ РґР°РЅРЅС‹С…");
     }
     lv_label_set_text(s_legend_stats, buf);
+    chart_layout_lines();
 }
 
 static void close_cb(lv_event_t *e)
@@ -169,7 +247,7 @@ void ui_chart_set_data(const int32_t *hum, const int32_t *press)
     }
 }
 
-/* Фоновая задача для сохранения истории в NVS */
+/* Р¤РѕРЅРѕРІР°СЏ Р·Р°РґР°С‡Р° РґР»СЏ СЃРѕС…СЂР°РЅРµРЅРёСЏ РёСЃС‚РѕСЂРёРё РІ NVS */
 static void chart_nvs_task(void *arg) {
     (void)arg;
     while (1) {
@@ -313,14 +391,14 @@ void ui_chart_init(void)
     lv_obj_set_style_pad_column(title_box, 10, 0);
 
     s_title_lbl = lv_label_create(title_box);
-    lv_label_set_text(s_title_lbl, "Влажность");
+    lv_label_set_text(s_title_lbl, "Р’Р»Р°Р¶РЅРѕСЃС‚СЊ");
     lv_obj_set_style_text_color(s_title_lbl, lv_color_hex(COL_TEXT), 0);
     lv_obj_set_style_text_font(s_title_lbl, &montserrat_16, 0);
 
     lv_obj_t *sub = lv_label_create(title_box);
-    lv_label_set_text(sub, "последние 3 дня");
-    lv_obj_set_style_text_color(sub, lv_color_hex(COL_TEXT_DIM), 0);
-    lv_obj_set_style_text_font(sub, &montserrat_14, 0);
+    lv_label_set_text(sub, "РїРѕСЃР»РµРґРЅРёРµ 3 РґРЅСЏ");
+    lv_obj_set_style_text_color(sub, lv_color_hex(COL_TEXT), 0);
+    lv_obj_set_style_text_font(sub, &montserrat_16, 0);
 
     lv_obj_t *close_btn = lv_button_create(head);
     lv_obj_set_size(close_btn, 28, 28);
@@ -371,6 +449,39 @@ void ui_chart_init(void)
     s_series = lv_chart_add_series(s_chart, lv_color_hex(0xffffff),
                                    LV_CHART_AXIS_PRIMARY_Y);
 
+    /* Guide lines: horizontal at y-ticks (OPA_40), vertical day separators (opaque).
+       Children of s_chart - created after series so they render on top. */
+    for (int i = 0; i < CHART_G_LINES; i++) {
+        s_g_line[i] = lv_obj_create(s_chart);
+        lv_obj_remove_style_all(s_g_line[i]);
+        lv_obj_set_style_bg_color(s_g_line[i], lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_g_line[i], LV_OPA_40, 0);
+        lv_obj_set_size(s_g_line[i], 0, 1);
+        lv_obj_remove_flag(s_g_line[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s_g_line[i], LV_OBJ_FLAG_SCROLLABLE);
+    }
+    for (int i = 0; i < CHART_V_LINES; i++) {
+        s_v_line[i] = lv_obj_create(s_chart);
+        lv_obj_remove_style_all(s_v_line[i]);
+        lv_obj_set_style_bg_color(s_v_line[i], lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_v_line[i], LV_OPA_COVER, 0);
+        lv_obj_set_size(s_v_line[i], 1, 0);
+        lv_obj_remove_flag(s_v_line[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s_v_line[i], LV_OBJ_FLAG_SCROLLABLE);
+    }
+
+    /* X-axis: bottom horizontal line (1px white) */
+    s_axis_x = lv_obj_create(s_chart);
+    lv_obj_remove_style_all(s_axis_x);
+    lv_obj_set_style_bg_color(s_axis_x, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(s_axis_x, LV_OPA_COVER, 0);
+    lv_obj_set_size(s_axis_x, 0, 1);
+    lv_obj_remove_flag(s_axis_x, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_axis_x, LV_OBJ_FLAG_SCROLLABLE);
+
+        lv_obj_add_event_cb(s_chart, chart_layout_cb, LV_EVENT_SIZE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_chart, draw_event_cb, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
+
     /* x-labels */
     lv_obj_t *x_row = lv_obj_create(s_root);
     lv_obj_remove_style_all(x_row);
@@ -382,7 +493,7 @@ void ui_chart_init(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_left(x_row, 48, 0);
 
-    static const char *x_txt[X_AXIS_LABELS] = { "-72ч", "-48ч", "-24ч", "сейчас" };
+    static const char *x_txt[X_AXIS_LABELS] = { "-72С‡", "-48С‡", "-24С‡", "СЃРµР№С‡Р°СЃ" };
     for (int i = 0; i < X_AXIS_LABELS; i++) {
         lv_obj_t *l = lv_label_create(x_row);
         lv_label_set_text(l, x_txt[i]);
@@ -415,6 +526,8 @@ void ui_chart_show(ui_chart_metric_t metric)
     apply_metric(metric);
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
+    lv_obj_update_layout(s_root);
+    chart_layout_lines();
 }
 
 void ui_chart_hide(void)
