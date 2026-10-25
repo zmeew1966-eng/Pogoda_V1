@@ -63,7 +63,52 @@ static lv_obj_t *s_badge_lbl;
 static lv_obj_t *s_status_lbl;
 static lv_obj_t *s_desc_lbl;
 static lv_obj_t *s_p_vals[6];
+static lv_obj_t *s_p_cards[6];
+static lv_obj_t *s_p_names[6];
 static lv_obj_t *s_segs[6];
+
+static uint32_t get_pollutant_color(int idx, int val) {
+    /* Пороги OpenWeatherMap (µg/m³) — синхронизированы с их API */
+    switch (idx) {
+        case 0: /* PM2.5: Good<10, Fair<20, Mod<25, Poor<50, VeryPoor<75 */
+            if (val < 10) return 0x22c55e;
+            if (val < 20) return 0xfacc15;
+            if (val < 25) return 0xfb923c;
+            if (val < 50) return 0xef4444;
+            return 0xa855f7;
+        case 1: /* PM10: Good<20, Fair<40, Mod<50, Poor<100, VeryPoor<150 */
+            if (val < 20) return 0x22c55e;
+            if (val < 40) return 0xfacc15;
+            if (val < 50) return 0xfb923c;
+            if (val < 100) return 0xef4444;
+            return 0xa855f7;
+        case 2: /* NO2: Good<40, Fair<70, Mod<150, Poor<200, VeryPoor<400 */
+            if (val < 40) return 0x22c55e;
+            if (val < 70) return 0xfacc15;
+            if (val < 150) return 0xfb923c;
+            if (val < 200) return 0xef4444;
+            return 0xa855f7;
+        case 3: /* O3: Good<60, Fair<100, Mod<140, Poor<180, VeryPoor<240 */
+            if (val < 60) return 0x22c55e;
+            if (val < 100) return 0xfacc15;
+            if (val < 140) return 0xfb923c;
+            if (val < 180) return 0xef4444;
+            return 0xa855f7;
+        case 4: /* SO2: Good<20, Fair<80, Mod<250, Poor<350, VeryPoor<500 */
+            if (val < 20) return 0x22c55e;
+            if (val < 80) return 0xfacc15;
+            if (val < 250) return 0xfb923c;
+            if (val < 350) return 0xef4444;
+            return 0xa855f7;
+        case 5: /* CO: Good<4000, Fair<10000, Mod<17000, Poor<34000, VeryPoor<50000 */
+            if (val < 4000) return 0x22c55e;
+            if (val < 10000) return 0xfacc15;
+            if (val < 17000) return 0xfb923c;
+            if (val < 34000) return 0xef4444;
+            return 0xa855f7;
+    }
+    return 0xffffff;
+}
 
 static void close_cb(lv_event_t *e)
 {
@@ -94,6 +139,9 @@ static void apply_data(const ui_aqi_data_t *data)
     snprintf(buf, sizeof(buf), "%d", aqi);
     lv_label_set_text(s_badge_lbl, buf);
 
+    /* Логируем общий AQI */
+    ESP_LOGI("AQI", "Total AQI = %d (color: 0x%06X)", aqi, lvl->color);
+
     /* Text */
     lv_label_set_text(s_status_lbl, lvl->label);
     lv_obj_set_style_text_color(s_status_lbl, lv_color_hex(lvl->color), 0);
@@ -104,6 +152,23 @@ static void apply_data(const ui_aqi_data_t *data)
     for (int i = 0; i < 6; i++) {
         snprintf(buf, sizeof(buf), "%d", vals[i]);
         lv_label_set_text(s_p_vals[i], buf);
+        
+        /* Логируем сырые значения для диагностики */
+        ESP_LOGI("AQI", "Pol[%d]: val=%d -> color=0x%06X", i, vals[i], get_pollutant_color(i, vals[i]));
+
+        /* Красим фон и рамку карточки в зависимости от концентрации */
+        if (s_p_cards[i]) {
+            uint32_t c = get_pollutant_color(i, vals[i]);
+            lv_obj_set_style_bg_color(s_p_cards[i], lv_color_hex(c), 0);
+            lv_obj_set_style_bg_opa(s_p_cards[i], LV_OPA_60, 0);      /* Увеличили плотность до 60% */
+            lv_obj_set_style_border_color(s_p_cards[i], lv_color_hex(c), 0);
+            lv_obj_set_style_border_opa(s_p_cards[i], LV_OPA_COVER, 0);
+            
+            /* Контрастный текст: черный для светлых, белый для темных */
+            lv_color_t txt = (c == 0xEF4444 || c == 0xA855F7) ? lv_color_white() : lv_color_black();
+            if (s_p_vals[i]) lv_obj_set_style_text_color(s_p_vals[i], txt, 0);
+            if (s_p_names[i]) lv_obj_set_style_text_color(s_p_names[i], txt, 0);
+        }
     }
 
     /* Scale bar highlight */
@@ -246,6 +311,7 @@ void ui_aqi_init(void)
         int row = i / 2;
 
         lv_obj_t *p = lv_obj_create(right);
+        s_p_cards[i] = p;
         lv_obj_remove_style_all(p);
         lv_obj_set_grid_cell(p, LV_GRID_ALIGN_STRETCH, col, 1, LV_GRID_ALIGN_STRETCH, row, 1);
         lv_obj_set_style_bg_color(p, lv_color_hex(COL_WHITE), 0);
@@ -262,6 +328,7 @@ void ui_aqi_init(void)
 
         // 1. Название (сверху)
         lv_obj_t *name = lv_label_create(p);
+        s_p_names[i] = name;
         lv_label_set_text(name, p_names[i]);
         lv_obj_set_style_text_color(name, lv_color_hex(COL_TEXT_DIM), 0);
         lv_obj_set_style_text_font(name, &montserrat_18, 0);

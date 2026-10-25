@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -22,6 +22,7 @@ const char* station_store_get_url(int index);
 esp_err_t station_store_add(const char *name, const char *url);
 esp_err_t station_store_remove(int index);
 esp_err_t station_store_update(int index, const char *name, const char *url);
+esp_err_t station_store_move(int from_idx, int to_idx);
 esp_err_t station_store_clear(void);
 esp_err_t station_store_reset_defaults(void);
 

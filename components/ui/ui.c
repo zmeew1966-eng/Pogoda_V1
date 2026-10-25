@@ -1,4 +1,4 @@
-#include "ui.h"
+﻿#include "ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 static void wifi_btn_open_cb(lv_event_t *e);
@@ -634,12 +634,16 @@ void ui_update_weather(const owm_weather_t *w)
 
     if (s_lbl_temp) {
         snprintf(buf, sizeof(buf), "%+d\xC2\xB0", (int)(w->temp_c + (w->temp_c >= 0 ? 0.5f : -0.5f)));
-        lv_label_set_text(s_lbl_temp, buf);
+        if (strcmp(lv_label_get_text(s_lbl_temp), buf) != 0) {
+            lv_label_set_text(s_lbl_temp, buf);
+        }
     }
     
     
     if (s_lbl_cond && w->condition[0]) {
-        lv_label_set_text(s_lbl_cond, w->condition);
+        if (strcmp(lv_label_get_text(s_lbl_cond), w->condition) != 0) {
+            lv_label_set_text(s_lbl_cond, w->condition);
+        }
     }
     if (s_lbl_feels) {
         snprintf(buf, sizeof(buf),

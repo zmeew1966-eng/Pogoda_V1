@@ -1,4 +1,4 @@
-#include "ui_space_sun.h"
+﻿#include "ui_space_sun.h"
 #include "xray_client.h"
 #include "ui_icons.h"
 #include "esp_log.h"
@@ -180,9 +180,11 @@ static void compute_dates(void) {
 static void update_chart_ui(void) {
     compute_dates();
     lv_chart_set_point_count(s_chart, CHART_BINS);
+    lv_obj_add_flag(s_chart, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < CHART_BINS; i++) {
         lv_chart_set_next_value(s_chart, s_series, s_chart_bins[i]);
     }
+    lv_obj_remove_flag(s_chart, LV_OBJ_FLAG_HIDDEN);
     lv_obj_update_layout(s_root);
     layout_lines();
 }

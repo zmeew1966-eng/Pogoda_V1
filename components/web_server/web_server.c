@@ -47,6 +47,7 @@ static const char *HTML_PAGE = R"rawliteral(
   button.edit { background: #7C3AED; padding: 6px 10px; font-size: 13px; }
   button.edit:hover { filter: brightness(1.15); }
   button.ghost { background: #4b5563; }
+  li.selected { border: 2px solid #3B82F6; background: #2a2a4a; }
   .row-actions { display: flex; gap: 6px; flex-shrink: 0; }
   ul { list-style: none; padding: 0; margin: 0; }
   li { background: #2a2a3a; margin-bottom: 8px; padding: 12px 14px; border-radius: 8px;
@@ -100,6 +101,10 @@ static const char *HTML_PAGE = R"rawliteral(
 <div id="status" class="status"></div>
 
 <h2>Список станций (<span id="count">0</span>)</h2>
+<div style="display:flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px;">
+  <button class="ghost" onclick="moveSelected(-1)" id="btn-up" disabled>↑ Вверх</button>
+  <button class="ghost" onclick="moveSelected(1)" id="btn-down" disabled>↓ Вниз</button>
+</div>
 <ul id="stations-list"><li class="empty">Загрузка...</li></ul>
 
 <h2>Эквалайзер</h2>
@@ -144,6 +149,7 @@ static const char *HTML_PAGE = R"rawliteral(
   const modeBadge = document.getElementById('mode-badge');
 
   let editingId = -1;
+  let selectedIdx = -1;
   let stationsCache = [];
 
   function showStatus(msg, isError) {
@@ -179,33 +185,74 @@ static const char *HTML_PAGE = R"rawliteral(
   function cancelEdit() { setMode(false); statusEl.className = 'status'; }
 
   async function loadStations() {
-    try {
-      const r = await fetch('/api/stations');
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const data = await r.json();
-      stationsCache = data;
-      countEl.textContent = data.length;
-      if (!data.length) {
-        listEl.innerHTML = '<li class="empty">Список пуст. Добавьте первую станцию.</li>';
-        return;
+      try {
+        const r = await fetch('/api/stations');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const data = await r.json();
+        stationsCache = data;
+        countEl.textContent = data.length;
+        
+        if (!data.length) {
+          listEl.innerHTML = '<li class="empty">Список пуст. Добавьте первую станцию.</li>';
+          selectedIdx = -1;
+          selectStation(-1);
+          return;
+        }
+        
+        listEl.innerHTML = data.map((st, idx) => `
+          <li class="${idx === selectedIdx ? 'selected' : ''}" onclick="selectStation(${idx})">
+            <div class="station-info">
+              <div class="station-name">${esc(st.name)}</div>
+              <div class="station-url">${esc(st.url)}</div>
+            </div>
+            <div class="row-actions">
+              <button class="edit" onclick="event.stopPropagation(); editStation(${st.id})" title="Редактировать">✎</button>
+              <button class="danger" onclick="event.stopPropagation(); delStation(${st.id})" title="Удалить">✕</button>
+            </div>
+          </li>`).join('');
+          
+        selectStation(selectedIdx);
+      } catch (e) {
+        listEl.innerHTML = '<li class="empty">Ошибка загрузки: ' + esc(e.message) + '</li>';
       }
-      listEl.innerHTML = data.map(st => `
-        <li>
-          <div class="station-info">
-            <div class="station-name">${esc(st.name)}</div>
-            <div class="station-url">${esc(st.url)}</div>
-          </div>
-          <div class="row-actions">
-            <button class="edit" onclick="editStation(${st.id})" title="Редактировать">✎</button>
-            <button class="danger" onclick="delStation(${st.id})" title="Удалить">✕</button>
-          </div>
-        </li>`).join('');
-    } catch (e) {
-      listEl.innerHTML = '<li class="empty">Ошибка загрузки: ' + esc(e.message) + '</li>';
     }
-  }
 
-  async function submitForm() {
+    function selectStation(idx) {
+      selectedIdx = idx;
+      const items = document.querySelectorAll('#stations-list li');
+      items.forEach((el, i) => {
+        if (i === idx) el.classList.add('selected');
+        else el.classList.remove('selected');
+      });
+      const btnUp = document.getElementById('btn-up');
+      const btnDown = document.getElementById('btn-down');
+      if (btnUp && btnDown) {
+        btnUp.disabled = (idx <= 0);
+        btnDown.disabled = (idx < 0 || idx >= stationsCache.length - 1);
+      }
+    }
+
+    function moveSelected(dir) {
+      if (selectedIdx < 0) return;
+      let target = selectedIdx + dir;
+      if (target < 0 || target >= stationsCache.length) return;
+      moveStation(selectedIdx, dir);
+    }
+
+    async function moveStation(id, dir) {
+      try {
+        const r = await fetch('/api/stations/move', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, dir })
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        selectedIdx += dir;
+        loadStations();
+      } catch (e) { showStatus('Ошибка перемещения: ' + e.message, true); }
+    }
+
+    async function submitForm() {
     const name = nameEl.value.trim();
     const url = urlEl.value.trim();
     if (!name || !url) { showStatus('Заполните оба поля', true); return; }
@@ -421,6 +468,44 @@ static esp_err_t api_stations_put_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t api_stations_move_handler(httpd_req_t *req)
+{
+    char buf[128];
+    int ret = httpd_req_recv(req, buf, sizeof(buf) - 1);
+    if (ret <= 0) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty body"); return ESP_FAIL; }
+    buf[ret] = '\0';
+    cJSON *root = cJSON_Parse(buf);
+    if (!root) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON"); return ESP_FAIL; }
+    
+    cJSON *id_item = cJSON_GetObjectItem(root, "id");
+    cJSON *dir_item = cJSON_GetObjectItem(root, "dir");
+    if (!cJSON_IsNumber(id_item) || !cJSON_IsNumber(dir_item)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing id or dir");
+        return ESP_FAIL;
+    }
+    
+    int id = (int)id_item->valuedouble;
+    int dir = (int)dir_item->valuedouble;
+    cJSON_Delete(root);
+    
+    int target_id = id + dir;
+    if (target_id < 0 || target_id >= station_store_get_count()) {
+        httpd_resp_sendstr(req, "{\"status\":\"ignored\"}");
+        return ESP_OK;
+    }
+    
+    esp_err_t err = station_store_move(id, target_id);
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to move station");
+        return ESP_FAIL;
+    }
+    lv_async_call(refresh_ui_async, NULL);
+    ESP_LOGI(TAG, "Moved station %d to %d", id, target_id);
+    httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+    return ESP_OK;
+}
+
 static esp_err_t api_stations_delete_handler(httpd_req_t *req)
 {
     char qs[64];
@@ -512,7 +597,7 @@ esp_err_t web_server_start(void)
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable   = true;
-    config.max_uri_handlers   = 10;
+    config.max_uri_handlers   = 16;
     config.stack_size         = 6144;
 
     ESP_LOGI(TAG, "Starting HTTP server on port %d", config.server_port);
@@ -527,6 +612,7 @@ esp_err_t web_server_start(void)
     httpd_uri_t u_api_post  = { .uri = "/api/stations", .method = HTTP_POST,   .handler = api_stations_post_handler,    .user_ctx = NULL };
     httpd_uri_t u_api_put   = { .uri = "/api/stations", .method = HTTP_PUT,    .handler = api_stations_put_handler,     .user_ctx = NULL };
     httpd_uri_t u_api_del   = { .uri = "/api/stations", .method = HTTP_DELETE, .handler = api_stations_delete_handler,  .user_ctx = NULL };
+    httpd_uri_t u_api_move  = { .uri = "/api/stations/move", .method = HTTP_POST, .handler = api_stations_move_handler, .user_ctx = NULL };
     httpd_uri_t u_api_eq_g  = { .uri = "/api/eq",       .method = HTTP_GET,    .handler = api_eq_get_handler,           .user_ctx = NULL };
     httpd_uri_t u_api_eq_p  = { .uri = "/api/eq",       .method = HTTP_POST,   .handler = api_eq_post_handler,          .user_ctx = NULL };
 
@@ -535,6 +621,7 @@ esp_err_t web_server_start(void)
     httpd_register_uri_handler(s_server, &u_api_post);
     httpd_register_uri_handler(s_server, &u_api_put);
     httpd_register_uri_handler(s_server, &u_api_del);
+    httpd_register_uri_handler(s_server, &u_api_move);
     httpd_register_uri_handler(s_server, &u_api_eq_g);
     httpd_register_uri_handler(s_server, &u_api_eq_p);
 

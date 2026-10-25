@@ -1,4 +1,4 @@
-#include "xray_client.h"
+﻿#include "xray_client.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
@@ -19,7 +19,7 @@ static void cjson_free_psram(void *ptr) {
 }
 static char *s_buf = NULL;
 static size_t s_buf_len = 0;
-#define MAX_BUF_SIZE (512 * 1024)
+#define MAX_BUF_SIZE (320 * 1024) /* Снижено с 512KB для экономии PSRAM */
 
 static esp_err_t http_evt(esp_http_client_event_t *evt) {
     if (evt->event_id == HTTP_EVENT_ON_DATA) {

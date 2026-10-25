@@ -1,4 +1,4 @@
-﻿#include "station_store.h"
+#include "station_store.h"
 #include <string.h>
 #include <stdlib.h>
 #include "nvs_flash.h"
@@ -233,6 +233,31 @@ esp_err_t station_store_update(int index, const char *name, const char *url) {
     xSemaphoreGive(s_mtx);
     return e;
 }
+esp_err_t station_store_move(int from_idx, int to_idx) {
+    if (from_idx < 0 || from_idx >= s_count) return ESP_ERR_INVALID_ARG;
+    if (to_idx < 0 || to_idx >= s_count) return ESP_ERR_INVALID_ARG;
+    if (from_idx == to_idx) return ESP_OK;
+    if (!s_mtx) return ESP_ERR_INVALID_STATE;
+    
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    
+    char tmp_name[STORE_NAME_LEN];
+    char tmp_url[STORE_URL_LEN];
+    
+    memcpy(tmp_name, s_names[from_idx], STORE_NAME_LEN);
+    memcpy(tmp_url, s_urls[from_idx], STORE_URL_LEN);
+    
+    memcpy(s_names[from_idx], s_names[to_idx], STORE_NAME_LEN);
+    memcpy(s_urls[from_idx], s_urls[to_idx], STORE_URL_LEN);
+    
+    memcpy(s_names[to_idx], tmp_name, STORE_NAME_LEN);
+    memcpy(s_urls[to_idx], tmp_url, STORE_URL_LEN);
+    
+    esp_err_t e = save_locked();
+    xSemaphoreGive(s_mtx);
+    return e;
+}
+
 esp_err_t station_store_clear(void) {
     if (!s_mtx) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_mtx, portMAX_DELAY);

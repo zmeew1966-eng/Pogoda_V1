@@ -1,0 +1,59 @@
+{
+  "project": {
+    "name": "Pogoda_V1 (Weather Station 480x320 + Radio + Web UI + Space Weather + Sun X-Ray)",
+    "version": 12,
+    "status": "STABLE. Global UTF-8 fix completed. Sun X-Ray graph added (async load, polygon fill, dynamic lines). Wi-Fi pagination. UI tweaks (Kp black text, AQI circle, UV index)."
+  },
+  "build": {
+    "idf": "v6.1",
+    "lvgl": "9.2.2",
+    "partition_size_mb": 4.0
+  },
+  "hardware": {
+    "mcu": "ESP32-S3 N16R8 (16MB Flash, 8MB PSRAM)",
+    "display": { "controller": "ILI9488", "resolution": "480x320", "bus": "SPI2_HOST @ 60 MHz" },
+    "touch": { "controller": "XPT2046", "bus": "SPI3_HOST" }
+  },
+  "xras_endpoints": {
+    "history": "https://xras.ru/txt/kp_RAL5_<YYYYMMDD>.json",
+    "forecast": "https://xras.ru/txt/kpf_RAL5.json",
+    "month": "https://xras.ru/txt/kpm_RAL5.json",
+    "xray": "https://xras.ru/txt/xray_RAL5.json"
+  },
+  "components_added": {
+    "xray_client": {
+      "files": ["xray_client.c", "xray_client.h", "CMakeLists.txt", "idf_component.yml"],
+      "notes": "Uses cJSON with PSRAM malloc hooks to prevent heap exhaustion. 512KB buffer."
+    },
+    "ui_space_sun": {
+      "files": ["ui_space_sun.c", "ui_space_sun.h"],
+      "notes": "Async FreeRTOS task fetch + spinner. Custom 1px column drawing for solid fill under red line. Dynamic X-axis."
+    }
+  },
+  "algorithms": {
+    "space_weather_charts": {
+      "precision": "Kp stored as uint8_t x10 (0..90)",
+      "xray_classes": "y-axis log10(flux): A(-8), B(-7), C(-6), M(-5), X(-4), X10(-3)"
+    },
+    "ui_sun_xray": {
+      "fill": "Draws 1px rects from Y-axis top to chart bottom. Clamped to data range.",
+      "time_buckets": "576 bins (5 min each) for 48 hours. Holds last valid value if gap.",
+      "fetch": "async xTaskCreate + lv_spinner, saves UI thread."
+    }
+  },
+  "critical_fixes": {
+    "project_encoding": "ALL .c/.h files are now UTF-8 (no BOM). ui.c was CP1251, fixed.",
+    "cjson_psram": "cJSON_InitHooks with heap_caps_malloc(MALLOC_CAP_SPIRAM). Fixed XRAY buffer overflow.",
+    "wifi_pagination": "Wi-Fi list is now paginated (5 per page) with flex, no scrolling.",
+    "brightness_save": "Brightness is saved to NVS on slider RELEASED (like volume).",
+    "kp_text_color": "Kp number is black (0x000000) on colored circle for better contrast.",
+    "aqi_click_fix": "Recursive enable_click_bubble_tree(aqi) so tap works on the whole card.",
+    "uv_index": "Replaced useless Precipitation card with UV Index (WHO color scale)."
+  },
+  "next_steps": [
+    "Web UI tuning",
+    "Open-Meteo bootstrap for main charts (432 points for 18 days)",
+    "Player error handling (broken URL -> 'Error' status on screen)",
+    "Check memory usage on N8R2 if downgrade is needed (reduce XRAY buffer to 300KB)."
+  ]
+}

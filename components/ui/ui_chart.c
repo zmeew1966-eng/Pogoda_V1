@@ -1,4 +1,4 @@
-#include "ui_chart.h"
+﻿#include "ui_chart.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -189,10 +189,12 @@ static void apply_metric(ui_chart_metric_t metric)
     lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, m->y_min, m->y_max);
     lv_chart_set_series_color(s_chart, s_series, lv_color_hex(m->color_hex));
 
-    /* 72 calls = full replacement, start_point cycles back to 0 */
+    /* Оптимизация: скрываем график на время заполнения, чтобы избежать 432 перерисовок */
+    lv_obj_add_flag(s_chart, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < CHART_POINTS; i++) {
         lv_chart_set_next_value(s_chart, s_series, data[i]);
     }
+    lv_obj_remove_flag(s_chart, LV_OBJ_FLAG_HIDDEN);
     style_chart(s_chart, m->color_hex);
 
     lv_label_set_text(s_title_lbl, m->title);
