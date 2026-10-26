@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "Pogoda_V1.c"
     INCLUDE_DIRS "."
-    REQUIRES
+    REQUIRES alert_client
         display
         touch
         ui

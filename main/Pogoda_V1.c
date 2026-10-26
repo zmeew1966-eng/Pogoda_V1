@@ -71,6 +71,7 @@ static esp_err_t geo_detect(void)
 #include "display.h"
 #include "touch.h"
 #include "ui.h"
+#include "alert_client.h"
 #include "wifi_manager.h"
 #include "owm_client.h"
 
@@ -195,6 +196,8 @@ static void init_sntp(void)
     tzset();
     esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_setservername(1, "time.google.com");
+    esp_sntp_setservername(2, "time.cloudflare.com");
     esp_sntp_init();
     ESP_LOGI(TAG, "SNTP: init, pool.ntp.org, TZ=MSK-3");
 }
@@ -375,4 +378,5 @@ void app_main(void)
     }
 
     ESP_LOGI(TAG, "=== Setup complete ===");
+    alert_client_init();
 }

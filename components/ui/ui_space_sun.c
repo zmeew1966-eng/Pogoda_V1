@@ -1,4 +1,4 @@
-﻿#include "ui_space_sun.h"
+#include "ui_space_sun.h"
 #include "xray_client.h"
 #include "ui_icons.h"
 #include "esp_log.h"
@@ -29,15 +29,12 @@ static lv_obj_t *s_xrow;
 static lv_obj_t *s_spinner;
 static volatile bool s_fetching = false;
 
-static int32_t  s_flux_raw[XRAY_MAX_POINTS];
-static time_t   s_times[XRAY_MAX_POINTS];
-static int      s_count_raw = 0;
-static time_t   s_stime = 0;
-static int      s_tz = 3;
-
-#define CHART_BINS 576 /* 48h / 5min */
+/* Бакеты приходят уже готовыми из xray_client */
+#define CHART_BINS XRAY_BUCKETS
 static int32_t s_chart_bins[CHART_BINS];
 static int s_valid_bins = 0;
+static time_t s_stime = 0;
+static int s_tz = 3;
 
 static void close_cb(lv_event_t *e) { (void)e; ui_space_sun_hide(); }
 
@@ -45,35 +42,35 @@ static void close_cb(lv_event_t *e) { (void)e; ui_space_sun_hide(); }
 static void draw_event_cb(lv_event_t *e) {
     lv_obj_t *chart = lv_event_get_target(e);
     lv_layer_t *layer = lv_event_get_layer(e);
-    
+
     lv_area_t content_coords;
     lv_obj_get_content_coords(chart, &content_coords);
     int32_t bottom_y = content_coords.y2;
     int32_t cw = lv_obj_get_content_width(chart);
-    
+
     if (s_valid_bins <= 0) return;
-    
+
     lv_draw_rect_dsc_t dsc;
     lv_draw_rect_dsc_init(&dsc);
     dsc.bg_color = lv_color_hex(COL_FILL);
     dsc.bg_opa = LV_OPA_40;
-    
+
     int max_x = (cw * s_valid_bins) / CHART_BINS;
     for (int x = 0; x < max_x; x++) {
         int i = (x * CHART_BINS) / cw;
         if (i >= s_valid_bins) i = s_valid_bins - 1;
-        
-        if (s_chart_bins[i] == LV_CHART_POINT_NONE) continue;
-        
+
+        if (s_chart_bins[i] == XRAY_EMPTY) continue;
+
         lv_point_t p;
         lv_chart_get_point_pos_by_id(chart, s_series, i, &p);
-        
+
         lv_area_t rect_area;
         rect_area.x1 = content_coords.x1 + x;
         rect_area.x2 = rect_area.x1;
         rect_area.y1 = content_coords.y1 + p.y;
         rect_area.y2 = bottom_y;
-        
+
         lv_draw_rect(layer, &dsc, &rect_area);
     }
 }
@@ -122,40 +119,43 @@ static void chart_size_cb(lv_event_t *e) { (void)e; layout_lines(); }
 
 static void load_data(void) {
     s_valid_bins = 0;
-    if (xray_client_fetch(s_flux_raw, s_times, &s_count_raw, &s_stime, &s_tz)) {
-        for (int i = 0; i < CHART_BINS; i++) s_chart_bins[i] = -810;
-        for (int i = 0; i < s_count_raw; i++) {
-            if (s_times[i] < s_stime) continue;
-            int bucket = (int)((s_times[i] - s_stime) / 300);
-            if (bucket >= 0 && bucket < CHART_BINS) {
-                if (s_chart_bins[bucket] == -810 || s_flux_raw[i] > s_chart_bins[bucket]) {
-                    s_chart_bins[bucket] = s_flux_raw[i];
-                }
-            }
-        }
 
-        int first = -1, last = -1;
-        for (int i = 0; i < CHART_BINS; i++) {
-            if (s_chart_bins[i] != -810) {
-                if (first == -1) first = i;
-                last = i;
-            }
-        }
-
-        if (first != -1) {
-            for (int i = 0; i < first; i++) s_chart_bins[i] = s_chart_bins[first];
-            for (int i = first + 1; i <= last; i++) {
-                if (s_chart_bins[i] == -810) s_chart_bins[i] = s_chart_bins[i-1];
-            }
-            s_valid_bins = last + 1; if (s_valid_bins > 0) s_valid_bins--;
-            for (int i = s_valid_bins; i < CHART_BINS; i++) s_chart_bins[i] = LV_CHART_POINT_NONE;
-        } else {
-            for (int i = 0; i < CHART_BINS; i++) s_chart_bins[i] = LV_CHART_POINT_NONE;
-        }
-    } else {
-        s_count_raw = 0;
+    /* xray_client уже сам раскладывает точки по бакетам, нам остается
+     * только обработать пустоты и обрезать хвост */
+    if (!xray_client_fetch(s_chart_bins, &s_stime, &s_valid_bins, &s_tz)) {
         for (int i = 0; i < CHART_BINS; i++) s_chart_bins[i] = LV_CHART_POINT_NONE;
+        return;
     }
+
+    int first = -1, last = -1;
+    for (int i = 0; i < CHART_BINS; i++) {
+        if (s_chart_bins[i] != XRAY_EMPTY) {
+            if (first == -1) first = i;
+            last = i;
+        }
+    }
+
+    if (first == -1) {
+        /* Нет валидных данных */
+        for (int i = 0; i < CHART_BINS; i++) s_chart_bins[i] = LV_CHART_POINT_NONE;
+        s_valid_bins = 0;
+        return;
+    }
+
+    /* Левая пустота: тянем первое валидное значение */
+    for (int i = 0; i < first; i++) s_chart_bins[i] = s_chart_bins[first];
+
+    /* Внутренние пропуски: hold-last */
+    for (int i = first + 1; i <= last; i++) {
+        if (s_chart_bins[i] == XRAY_EMPTY) s_chart_bins[i] = s_chart_bins[i-1];
+    }
+
+    /* Хвост (будущее): LV_CHART_POINT_NONE, чтобы линия не рисовалась */
+    for (int i = last + 1; i < CHART_BINS; i++) {
+        s_chart_bins[i] = LV_CHART_POINT_NONE;
+    }
+
+    s_valid_bins = last + 1;
 }
 
 static void compute_dates(void) {
@@ -307,7 +307,7 @@ void ui_space_sun_init(void) {
     lv_obj_set_style_pad_left(s_xrow, 22, 0);
     lv_obj_set_style_pad_right(s_xrow, 22, 0);
     lv_obj_add_event_cb(s_xrow, chart_size_cb, LV_EVENT_SIZE_CHANGED, NULL);
-    
+
     const char *xl[] = { "00:00", "12:00", "00:00", "12:00", "00:00" };
     for (int i = 0; i < 5; i++) {
         lv_obj_t *l = lv_label_create(s_xrow);
@@ -331,7 +331,6 @@ void ui_space_sun_init(void) {
         lv_obj_add_flag(s_dates[i], LV_OBJ_FLAG_IGNORE_LAYOUT);
     }
 
-    /* Loading spinner */
     s_spinner = lv_spinner_create(s_root);
     lv_obj_set_size(s_spinner, 60, 60);
     lv_obj_add_flag(s_spinner, LV_OBJ_FLAG_IGNORE_LAYOUT);

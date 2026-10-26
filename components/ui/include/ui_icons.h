@@ -27,6 +27,7 @@
 #define ICON_WIFI               "\xEF\x87\xAB"
 #define ICON_RADIO              "\xEF\x94\x99"
 #define ICON_LOCK               "\xEF\x80\xA3"
+#define ICON_WARNING          "\xEF\x81\xB1" /* triangle-exclamation */
 #define ICON_XMARK              "\xEF\x80\x8D"
 #define ICON_ARROW_LEFT         "\xEF\x81\xA0"
 #define ICON_CHEVRON_RIGHT      "\xEF\x81\x94"

@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS
         "ui.c"
-        "ui_kp.c" "ui_chart.c"
+        "ui_kp.c" "ui_alerts.c" "ui_chart.c"
     "ui_space_buri.c" "ui_space_month.c" "ui_space_sun.c"
         "ui_aqi.c"
         "ui_radio.c"
@@ -28,7 +28,7 @@ idf_component_register(
         "fonts/jetbrains_mono_24.c"
     INCLUDE_DIRS
         "include"
-    REQUIRES
+    REQUIRES alert_client
         space_weather xray_client
         station_store lvgl__lvgl wifi_manager esp_wifi
         owm_client

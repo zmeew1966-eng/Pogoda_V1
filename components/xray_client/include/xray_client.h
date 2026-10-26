@@ -7,10 +7,17 @@
 extern "C" {
 #endif
 
-#define XRAY_MAX_POINTS 2048
-#define XRAY_SCALE 100  /* log10(flux) * 100 */
+#define XRAY_BUCKETS  576   /* 48 ч / 5 мин */
+#define XRAY_SCALE    100   /* log10(flux) * 100 */
+#define XRAY_EMPTY    INT32_MIN
 
-bool xray_client_fetch(int32_t *log_flux_out, time_t *timestamps_out, int *count_out, time_t *t_start_out, int *tz_out);
+/* Скачивает xray_RAL5.json и сразу раскладывает в 5-минутные слоты.
+ * buckets_out: int32_t[XRAY_BUCKETS], заполняется значениями или XRAY_EMPTY
+ * t_start_out: Unix-время buckets_out[0] (из stime JSON)
+ * valid_bins_out: индекс последнего валидного слота + 1 (0..XRAY_BUCKETS)
+ * tz_out: часовой сдвиг источника (например, 3 для UTC+03)
+ * Возвращает true при успехе. */
+bool xray_client_fetch(int32_t *buckets_out, time_t *t_start_out, int *valid_bins_out, int *tz_out);
 
 #ifdef __cplusplus
 }

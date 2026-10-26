@@ -1,4 +1,4 @@
-﻿#include "ui.h"
+#include "ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 static void wifi_btn_open_cb(lv_event_t *e);
@@ -23,6 +23,8 @@ static const char *TAG = "UI";
 #include "ui_brightness.h"
 #include "ui_radio.h"
 #include "audio_player.h"
+#include "ui_alerts.h"
+#include "alert_client.h"
 static void radio_btn_cb(lv_event_t *e) {
     (void)e;
     ui_radio_show();
@@ -86,6 +88,10 @@ static lv_obj_t *s_lbl_temp;
 static lv_obj_t *s_uv_circle = NULL;
 static lv_obj_t *s_uv_dot = NULL;
 static lv_obj_t *s_alert_banner = NULL;
+lv_obj_t *s_alert_icon = NULL;
+static lv_obj_t *s_alert_icon_lbl = NULL;
+lv_timer_t *s_alert_blink_timer = NULL;
+static bool s_alert_blink_state = false;
 static lv_obj_t *s_lbl_cond;
 static lv_obj_t *s_lbl_feels;
 static lv_obj_t *s_lbl_wifi_signal;
@@ -110,6 +116,16 @@ static lv_obj_t *s_kp_circle = NULL;
 static lv_obj_t *s_kp_dot = NULL;
 static space_weather_t s_last_kp;
 
+static void alert_blink_cb(lv_timer_t *t) {
+    (void)t;
+    if (!s_alert_icon) return;
+    s_alert_blink_state = !s_alert_blink_state;
+    lv_obj_set_style_opa(s_alert_icon, s_alert_blink_state ? LV_OPA_COVER : LV_OPA_30, 0);
+}
+static void alert_click_cb(lv_event_t *e) {
+    (void)e;
+    ui_alerts_show();
+}
 static void kp_click_cb(lv_event_t *e)
 {
     (void)e;
@@ -256,7 +272,27 @@ static void build_main_screen(lv_obj_t *scr)
                                   LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_gap(center, 6, 0);
-        /* Sun icon for brightness control */
+        /* Alert Icon — цветной круг с жирным "!" */
+    s_alert_icon = lv_obj_create(center);
+    lv_obj_set_size(s_alert_icon, 26, 26);
+    lv_obj_set_style_radius(s_alert_icon, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_alert_icon, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_bg_opa(s_alert_icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_alert_icon, 0, 0);
+    lv_obj_set_style_shadow_width(s_alert_icon, 0, 0);
+    lv_obj_remove_flag(s_alert_icon, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_alert_icon, alert_click_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_pad_right(s_alert_icon, 6, 0);
+
+    s_alert_icon_lbl = lv_label_create(s_alert_icon);
+    lv_label_set_text(s_alert_icon_lbl, "!");
+    lv_obj_set_style_text_font(s_alert_icon_lbl, &montserrat_32, 0);
+    lv_obj_set_style_text_color(s_alert_icon_lbl, lv_color_white(), 0);
+    lv_obj_align(s_alert_icon_lbl, LV_ALIGN_CENTER, -5, 0);
+
+    /* Sun icon for brightness control */
     lv_obj_t *sun_btn = lv_obj_create(center);
     lv_obj_set_size(sun_btn, 24, 24);
     lv_obj_set_style_bg_opa(sun_btn, LV_OPA_TRANSP, 0);
@@ -358,9 +394,9 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     lv_obj_set_style_pad_gap(wcol, 4, 0);
 
     s_lbl_icon = make_label(wcol, ICON_SUN, &fa_solid_48, lv_color_hex(0xFFE066));
-    s_lbl_cond  = make_label(wcol, S_CLOUDY, &montserrat_18, lv_color_white());
-    lv_label_set_long_mode(s_lbl_cond, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(s_lbl_cond, 160);
+    s_lbl_cond  = make_label(wcol, S_CLOUDY, &montserrat_16, lv_color_white());
+    lv_label_set_long_mode(s_lbl_cond, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(s_lbl_cond, 260);
     lv_obj_set_style_text_align(s_lbl_cond, LV_TEXT_ALIGN_CENTER, 0);
     s_lbl_feels = make_label(wcol, S_FEELS, &montserrat_16,
                                    lv_color_hex(0xA8C0D8));
@@ -737,6 +773,12 @@ static void build_alert_banner(void) {
     lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
     lv_obj_center(lbl);
 }
+static void alert_poll_timer_cb(lv_timer_t *t) {
+    (void)t;
+    if (alert_client_consume_ui_dirty()) {
+        ui_update_alert_icon();
+    }
+}
 void ui_init(void)
 {
     ui_brightness_load();
@@ -751,7 +793,13 @@ void ui_init(void)
     resolve_wifi_icon();
     lv_obj_invalidate(scr);
     ESP_LOGI(TAG, "ui_init() done");
+    ui_alerts_init();
+    lv_timer_create(alert_poll_timer_cb, 1000, NULL);
+    ui_update_alert_icon();
     ui_overlays_init();
+    
+    s_alert_blink_timer = lv_timer_create(alert_blink_cb, 2000, NULL);
+    lv_timer_pause(s_alert_blink_timer);
     ui_kp_init();
 }
 /* --- public functions added by patch_C2 --- */
@@ -786,6 +834,8 @@ void ui_set_cards_dots_color(lv_color_t c)
 
 void ui_update_kp(const space_weather_t *sw)
 {
+
+
     if (!sw) return;
     s_last_kp = *sw;
     if (s_lbl_kp_val) {
