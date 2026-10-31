@@ -12,13 +12,18 @@ extern void display_set_backlight(uint8_t pct);
 extern const lv_font_t montserrat_16;
 extern const lv_font_t montserrat_14;
 
+#define BRIGHT_MIN       10
+#define BRIGHT_DEFAULT   50
+#define NVS_DEBOUNCE_MS 300
+
 static bool s_initialized = false;
+static bool s_loaded      = false;
 static lv_obj_t *s_root;
 static lv_obj_t *s_slider;
 static lv_obj_t *s_val_lbl;
 static TaskHandle_t s_nvs_task_handle = NULL;
-static uint8_t s_pending_brightness = 50;
-static uint8_t s_saved_brightness = 50;
+static volatile int32_t s_pending_brightness = BRIGHT_DEFAULT;
+static volatile int32_t s_saved_brightness   = BRIGHT_DEFAULT;
 
 static void close_cb(lv_event_t *e) {
     (void)e;
@@ -34,56 +39,66 @@ static void slider_cb(lv_event_t *e) {
     snprintf(buf, sizeof(buf), "%d%%", val);
     lv_label_set_text(s_val_lbl, buf);
 
+    s_pending_brightness = (int32_t)val;
     display_set_backlight((uint8_t)val);
 }
 
 /* Безопасная фоновая задача для записи в NVS */
+/* DRAM-stack NVS writer with 300 ms debounce (mirrors nvs_save_worker
+   in audio_player.c). One notification per release -> one write. */
 static void nvs_writer_task(void *arg) {
     (void)arg;
     while (1) {
-        /* Ждем уведомления от кнопки */
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
+        /* Debounce: drain notifications within 300 ms. */
+        while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(NVS_DEBOUNCE_MS)) > 0) { /* drain */ }
         nvs_handle_t nvs_h;
         if (nvs_open("storage", NVS_READWRITE, &nvs_h) == ESP_OK) {
-            nvs_set_u8(nvs_h, "brightness", s_pending_brightness);
+            nvs_set_i32(nvs_h, "brightness", s_pending_brightness);
             nvs_commit(nvs_h);
             nvs_close(nvs_h);
-            ESP_LOGI(TAG, "Saved brightness: %d%%", s_pending_brightness);
+            s_saved_brightness = s_pending_brightness;
+            ESP_LOGI(TAG, "Saved brightness: %d%%", (int)s_pending_brightness);
         }
     }
 }
 
-/* Закрытие окна (сохранение уже произошло по RELASED) */
-static void save_btn_cb(lv_event_t *e) {
-    (void)e;
-    ui_brightness_hide();
+/* Public save trigger - mirrors audio_player_save_volume() */
+void ui_brightness_save(void) {
+    if (s_nvs_task_handle) xTaskNotifyGive(s_nvs_task_handle);
 }
 
-/* Сохранение при отпускании ползунка (как у громкости) */
+/* Save on release (same trigger as volume slider) */
 static void slider_release_cb(lv_event_t *e) {
     (void)e;
-    s_pending_brightness = lv_slider_get_value(s_slider);
-    if (s_nvs_task_handle) {
-        xTaskNotifyGive(s_nvs_task_handle);
-        ESP_LOGI(TAG, "Brightness released, saving %d%%", s_pending_brightness);
-    }
+    s_pending_brightness = (int32_t)lv_slider_get_value(s_slider);
+    ui_brightness_save();
+    ESP_LOGI(TAG, "Brightness released, saving %d%%", (int)s_pending_brightness);
 }
 
 
 void ui_brightness_load(void) {
+    if (s_loaded) return;
+    int32_t v = BRIGHT_DEFAULT;
     nvs_handle_t nvs_h;
     if (nvs_open("storage", NVS_READONLY, &nvs_h) == ESP_OK) {
-        nvs_get_u8(nvs_h, "brightness", &s_saved_brightness);
+        nvs_get_i32(nvs_h, "brightness", &v);
         nvs_close(nvs_h);
     }
-    if (s_saved_brightness < 10) s_saved_brightness = 10;
-    display_set_backlight(s_saved_brightness);
-    ESP_LOGI(TAG, "Loaded brightness: %d%%", s_saved_brightness);
+    if (v < BRIGHT_MIN) v = BRIGHT_MIN;
+    if (v > 100)        v = 100;
+    s_saved_brightness   = v;
+    s_pending_brightness = v;
+    display_set_backlight((uint8_t)v);
+    s_loaded = true;
+    ESP_LOGI(TAG, "Loaded brightness: %d%%", (int)v);
 }
 void ui_brightness_init(void) {
     if (s_initialized) return;
     s_initialized = true;
+
+    /* Ensure NVS value is loaded before building the slider. */
+    ui_brightness_load();
 
     /* Создаем задачу для NVS (стек 3072 байта в Internal RAM) */
     if (s_nvs_task_handle == NULL) {
@@ -148,7 +163,7 @@ void ui_brightness_init(void) {
     lv_slider_set_value(s_slider, s_saved_brightness, LV_ANIM_OFF);
     
     char buf[8];
-    snprintf(buf, sizeof(buf), "%d%%", s_saved_brightness);
+    snprintf(buf, sizeof(buf), "%d%%", (int)s_saved_brightness);
     lv_label_set_text(s_val_lbl, buf);
 
     /* Стилизация ползунка */
@@ -159,18 +174,6 @@ void ui_brightness_init(void) {
 
     lv_obj_add_event_cb(s_slider, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(s_slider, slider_release_cb, LV_EVENT_RELEASED, NULL);
-
-    /* Кнопка "ОК" */
-    lv_obj_t *ok_btn = lv_btn_create(panel);
-    lv_obj_set_size(ok_btn, 100, 30);
-    lv_obj_set_style_bg_color(ok_btn, lv_color_hex(0x22C55E), 0);
-    lv_obj_set_style_radius(ok_btn, 8, 0);
-    lv_obj_add_event_cb(ok_btn, save_btn_cb, LV_EVENT_CLICKED, NULL);
-    
-    lv_obj_t *ok_lbl = lv_label_create(ok_btn);
-    lv_label_set_text(ok_lbl, "Готово");
-    lv_obj_set_style_text_font(ok_lbl, &montserrat_16, 0);
-    lv_obj_center(ok_lbl);
 }
 
 void ui_brightness_show(void) {

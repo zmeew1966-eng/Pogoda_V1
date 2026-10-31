@@ -31,6 +31,7 @@ static const char *TAG = "AUDIO";
 #define AAC_PCM_SIZE        (32768)
 #define HIGH_WATERMARK     (64 * 1024)
 #define LOW_WATERMARK      (32 * 1024)
+#define AUDIO_STALL_TIMEOUT_US  15000000LL  /* 15 s without decoded frame -> error */
 
 static i2s_chan_handle_t s_tx_handle = NULL;
 static volatile bool s_is_playing = false;
@@ -56,6 +57,42 @@ static volatile uint32_t s_play_gen = 0;
 static volatile int s_active_play = 0;
 static volatile int s_active_net  = 0;
 
+/* === Event notification (set from UI, called from audio tasks) === */
+static volatile audio_player_event_cb_t s_event_cb = NULL;
+static volatile audio_player_codec_t    s_current_codec = AUDIO_CODEC_NONE;
+static volatile bool                    s_error_notified = false;
+
+static void notify_event(audio_player_event_t evt, const char *reason)
+{
+    audio_player_event_cb_t cb = s_event_cb;
+    if (cb) cb(evt, reason);
+}
+
+/* Idempotent per-generation error notifier.
+   Safe to call from network_task / play_task / aac_play_task:
+   if the generation has already advanced (user stop, new play, or a
+   concurrent error), this is a no-op. */
+static void notify_error(uint32_t my_gen, const char *reason)
+{
+    if (s_play_gen != my_gen) return;
+    if (s_error_notified)     return;
+    s_error_notified = true;
+    s_is_playing = false;
+    s_play_gen++;
+    ESP_LOGE(TAG, "Stream error (gen=%u): %s", (unsigned)my_gen, reason ? reason : "?");
+    notify_event(AUDIO_PLAYER_EVT_ERROR, reason);
+}
+
+void audio_player_set_event_cb(audio_player_event_cb_t cb) { s_event_cb = cb; }
+audio_player_codec_t audio_player_get_codec(void) { return (audio_player_codec_t)s_current_codec; }
+
+/* Forward decl: is_aac_stream() is defined further below (after EQ block). */
+static bool is_aac_stream(const char *url, const char *content_type);
+
+audio_player_codec_t audio_player_url_codec(const char *url) {
+    return is_aac_stream(url, NULL) ? AUDIO_CODEC_AAC : AUDIO_CODEC_MP3;
+}
+
 /* === 5-band EQ state === */
 #define EQ_BANDS 5
 static const uint32_t EQ_FC[EQ_BANDS] = {100, 400, 1000, 3000, 8000};
@@ -70,7 +107,7 @@ static volatile bool      s_eq_dirty[EQ_BANDS] = {false, false, false, false, fa
 static volatile uint32_t  s_mp3_frames = 0;
 static volatile uint32_t  s_aac_frames = 0;
 
-/* Фоновая задача для сохранения громкости (стек в Internal RAM) */
+/* пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅ пїЅ Internal RAM) */
 static void nvs_save_worker(void *arg) {
     (void)arg;
     while (1) {
@@ -100,20 +137,20 @@ static void nvs_save_worker(void *arg) {
 }
 
 static bool is_aac_stream(const char *url, const char *content_type) {
-    /* Content-Type приоритетнее (если есть) */
+    /* Content-Type пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ) */
     if (content_type && content_type[0]) {
         if (strstr(content_type, "aac")) return true;
         if (strstr(content_type, "mp4a")) return true;
         if (strstr(content_type, "audio/mpeg")) return false;
         if (strstr(content_type, "audio/mp3")) return false;
     }
-    /* Fallback по URL: любое вхождение "aac" (без учёта регистра) */
+    /* Fallback пїЅпїЅ URL: пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ "aac" (пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ) */
     if (url) {
         for (const char *p = url; *p; p++) {
             if ((p[0] == 'a' || p[0] == 'A') &&
                 (p[1] == 'a' || p[1] == 'A') &&
                 (p[2] == 'c' || p[2] == 'C')) {
-                /* Исключение: .mp3, mp3-, mp3 в URL — точно не AAC */
+                /* пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ: .mp3, mp3-, mp3 пїЅ URL пїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅ AAC */
                 return true;
             }
         }
@@ -137,7 +174,12 @@ static void network_task(void *arg) {
         .disable_auto_redirect = false,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    if (!client) { vTaskDelete(NULL); return; }
+    if (!client) {
+        free(url);
+        notify_error(my_gen, "HTTP init failed");
+        __atomic_sub_fetch(&s_active_net, 1, __ATOMIC_SEQ_CST);
+        vTaskDelete(NULL); return;
+    }
 
     esp_http_client_set_header(client, "User-Agent", "VLC/3.0.9");
     esp_http_client_set_header(client, "Icy-MetaData", "0");
@@ -145,6 +187,9 @@ static void network_task(void *arg) {
     if (esp_http_client_open(client, 0) != ESP_OK) {
         ESP_LOGE(TAG, "HTTP open failed");
         esp_http_client_cleanup(client);
+        free(url);
+        notify_error(my_gen, "Connect fail");
+        __atomic_sub_fetch(&s_active_net, 1, __ATOMIC_SEQ_CST);
         vTaskDelete(NULL); return;
     }
     esp_http_client_fetch_headers(client);
@@ -155,10 +200,11 @@ static void network_task(void *arg) {
 
     uint8_t *buf = heap_caps_malloc(HTTP_BUF_SIZE, MALLOC_CAP_SPIRAM);
     uint32_t total_read = 0;
+    bool     got_any = false;
     int64_t t_start = esp_timer_get_time();
     while (s_is_playing && s_play_gen == my_gen) {
         int read = esp_http_client_read(client, (char *)buf, HTTP_BUF_SIZE);
-        if (read > 0) total_read += read;
+        if (read > 0) { total_read += read; got_any = true; }
         int64_t t_now = esp_timer_get_time();
         if (t_now - t_start > 5000000) {
             ESP_LOGI(TAG, "net rate: %.1f KB/s total=%u KB",
@@ -173,7 +219,7 @@ static void network_task(void *arg) {
         }
         StreamBufferHandle_t sb = s_compressed_buf;
         if (!sb) break;
-        /* Отправляем все прочитанные байты; иначе MP3/AAC поток рвётся > шум */
+        /* пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ; пїЅпїЅпїЅпїЅпїЅ MP3/AAC пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ > пїЅпїЅпїЅ */
         size_t sent = 0;
         while (sent < (size_t)read && s_is_playing && s_play_gen == my_gen) {
             size_t chunk = xStreamBufferSend(sb, buf + sent, read - sent, pdMS_TO_TICKS(50));
@@ -190,10 +236,10 @@ static void network_task(void *arg) {
     esp_http_client_cleanup(client);
     free(url);
     ESP_LOGI(TAG, "Network task stopped (gen=%u)", (unsigned)my_gen);
-    /* EOF / stop: if still our gen, signal play_task too (rare on stream EOF) */
+    /* If gen still ours: stream died (live radio never EOFs naturally).
+       If gen already moved: user stop / new play - stay silent. */
     if (s_play_gen == my_gen) {
-        s_is_playing = false;
-        s_play_gen++;
+        notify_error(my_gen, got_any ? "Stream lost" : "No data");
     }
     __atomic_sub_fetch(&s_active_net, 1, __ATOMIC_SEQ_CST);
     vTaskDelete(NULL);
@@ -297,8 +343,16 @@ static void play_task(void *arg) {
     bool i2s_configured = false;
     bool is_buffering = true;
     int consecutive_errors = 0;
+    int64_t t_last_ok = esp_timer_get_time();
+    bool    reported_playing = false;
 
     while (s_is_playing && s_play_gen == my_gen) {
+        /* Stall watchdog: no decoded frame for 15 s -> stream error. */
+        if ((esp_timer_get_time() - t_last_ok) > AUDIO_STALL_TIMEOUT_US) {
+            notify_error(my_gen, "No audio data");
+            break;
+        }
+
         if (!s_compressed_buf) {
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
@@ -351,10 +405,15 @@ static void play_task(void *arg) {
                 MP3FrameInfo info;
                 MP3GetLastFrameInfo(decoder, &info);
                 consecutive_errors = 0;
+                t_last_ok = esp_timer_get_time();
+                if (!reported_playing) {
+                    reported_playing = true;
+                    notify_event(AUDIO_PLAYER_EVT_PLAYING, NULL);
+                }
 
                 if (!i2s_configured && s_tx_handle) {
                     int sr = info.samprate;
-                    // Защита от некорректных частот (0, отрицательные, мусор)
+                    // пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ (0, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅ)
                     if (sr < 8000 || sr > 48000) {
                         ESP_LOGW(TAG, "Invalid sample rate %d, falling back to 44100", sr);
                         sr = 44100;
@@ -400,12 +459,12 @@ static void play_task(void *arg) {
                     size_t written = 0;
                     i2s_channel_write(s_tx_handle, pcm_frame, samples * 2, &written, portMAX_DELAY);
                 }
-                /* pacing делает сам i2s_channel_write(portMAX_DELAY) — DMA держит темп */
+                /* pacing пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ i2s_channel_write(portMAX_DELAY) пїЅ DMA пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ */
                 break;
             } else if (err == ERR_MP3_INDATA_UNDERFLOW) {
                 break;
             } else {
-                /* Skip ~1 MP3 frame (300B) вместо 1 байта; после 10 ошибок — сброс */
+                /* Skip ~1 MP3 frame (300B) пїЅпїЅпїЅпїЅпїЅпїЅ 1 пїЅпїЅпїЅпїЅпїЅ; пїЅпїЅпїЅпїЅпїЅ 10 пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅ */
                 int skip = (bytes_left > 300) ? 300 : bytes_left;
                 read_ptr += skip;
                 bytes_left -= skip;
@@ -521,6 +580,7 @@ static void aac_play_task(void *arg) {
     esp_audio_err_t err = esp_audio_simple_dec_open(&dec_cfg, &dec);
     if (err != ESP_AUDIO_ERR_OK || !dec) {
         ESP_LOGE(TAG, "AAC open failed 0x%x", err);
+        notify_error(my_gen, "AAC init failed");
         __atomic_sub_fetch(&s_active_play, 1, __ATOMIC_SEQ_CST);
         vTaskDelete(NULL);
         return;
@@ -532,6 +592,7 @@ static void aac_play_task(void *arg) {
         ESP_LOGE(TAG, "AAC OOM");
         esp_audio_simple_dec_close(dec);
         free(stream_buf); free(pcm_buf);
+        notify_error(my_gen, "AAC OOM");
         __atomic_sub_fetch(&s_active_play, 1, __ATOMIC_SEQ_CST);
         vTaskDelete(NULL);
         return;
@@ -541,8 +602,16 @@ static void aac_play_task(void *arg) {
     bool i2s_configured = false;
     uint32_t decoded_frames = 0;
     int idle_loops = 0;
+    int64_t t_last_ok = esp_timer_get_time();
+    bool    reported_playing = false;
 
     while (s_is_playing && s_play_gen == my_gen) {
+        /* Stall watchdog: no decoded frame for 15 s -> stream error. */
+        if ((esp_timer_get_time() - t_last_ok) > AUDIO_STALL_TIMEOUT_US) {
+            notify_error(my_gen, "No audio data");
+            break;
+        }
+
         if (!s_compressed_buf) {
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
@@ -555,7 +624,7 @@ static void aac_play_task(void *arg) {
         }
         /* esp_task_wdt_reset(); -- not in TWDT, no-op, spams log */
 
-        /* Всегда пытаемся дозаполнить буфер */
+        /* пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ */
         if (bytes_in_buf < AAC_INPUT_SIZE) {
             size_t got = xStreamBufferReceive(
                 s_compressed_buf,
@@ -569,7 +638,7 @@ static void aac_play_task(void *arg) {
             }
         }
 
-        /* Нечего декодировать — ждём данных */
+        /* пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ */
         if (bytes_in_buf < 128) {
             static int diag_tick = 0;
             if ((diag_tick++ % 250) == 0) {
@@ -578,7 +647,7 @@ static void aac_play_task(void *arg) {
                          (unsigned)xStreamBufferBytesAvailable(s_compressed_buf));
             }
             
-            if (++idle_loops > 1800) {  /* ~5 s без данных */
+            if (++idle_loops > 1800) {  /* ~5 s пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ */
                 ESP_LOGW(TAG, "AAC no data for 90s, stopping");
                 break;
             }
@@ -622,6 +691,11 @@ static void aac_play_task(void *arg) {
                 err = ESP_AUDIO_ERR_FAIL;
             } else {
             decoded_frames++;
+            t_last_ok = esp_timer_get_time();
+            if (!reported_playing) {
+                reported_playing = true;
+                notify_event(AUDIO_PLAYER_EVT_PLAYING, NULL);
+            }
 
             if (!i2s_configured && s_tx_handle) {
                 esp_audio_simple_dec_info_t info = {0};
@@ -661,7 +735,7 @@ static void aac_play_task(void *arg) {
             }  /* else (clamp ok) */
         } else if (err != ESP_AUDIO_ERR_OK) {
             ESP_LOGD(TAG, "AAC decode err 0x%x (consumed %d)", err, consumed);
-            /* Битый фрейм — небольшой yield, чтобы не зациклиться */
+            /* пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ yield, пїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ */
             vTaskDelay(pdMS_TO_TICKS(5));
         }
     }
@@ -683,7 +757,7 @@ esp_err_t audio_player_play(const char *url) {
     s_play_gen++;
 
     /* Wait for old tasks to actually exit.
-       We hold the mutex — tasks do NOT take it on exit (they only use atomics),
+       We hold the mutex пїЅ tasks do NOT take it on exit (they only use atomics),
        so no deadlock. Polling with short delays. */
     int waited = 0;
     while ((__atomic_load_n(&s_active_play, __ATOMIC_SEQ_CST) ||
@@ -712,6 +786,7 @@ esp_err_t audio_player_play(const char *url) {
     }
 
     s_is_playing = true;
+    s_error_notified = false;
     uint32_t my_gen = ++s_play_gen;
 
     char *url_copy = strdup(url);
@@ -727,7 +802,9 @@ esp_err_t audio_player_play(const char *url) {
     net_ctx->url = url_copy;
     net_ctx->gen = my_gen;
 
-    TaskFunction_t pfunc = is_aac_stream(url, NULL) ? aac_play_task : play_task;
+    bool is_aac = is_aac_stream(url, NULL);
+    s_current_codec = is_aac ? AUDIO_CODEC_AAC : AUDIO_CODEC_MP3;
+    TaskFunction_t pfunc = is_aac ? aac_play_task : play_task;
     ESP_LOGI(TAG, "Task: %s gen=%u heap: internal=%u PSRAM=%u",
              (pfunc == aac_play_task) ? "AAC" : "MP3", (unsigned)my_gen,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -781,10 +858,11 @@ esp_err_t audio_player_play(const char *url) {
 }
 
 void audio_player_stop(void) {
-    /* НЕ освобождаем s_compressed_buf: tasks may still hold a reference.
+    /* пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ s_compressed_buf: tasks may still hold a reference.
        Buffer is reused on the next audio_player_play(). */
     if (!s_audio_mtx) return;
     if (xSemaphoreTake(s_audio_mtx, portMAX_DELAY) != pdTRUE) return;
+    bool was_playing = s_is_playing;
     s_is_playing = false;
     s_play_gen++;
     if (s_eq_mtx) xSemaphoreTake(s_eq_mtx, portMAX_DELAY);
@@ -792,6 +870,7 @@ void audio_player_stop(void) {
     if (s_eq_mtx) xSemaphoreGive(s_eq_mtx);
     xSemaphoreGive(s_audio_mtx);
     ESP_LOGI(TAG, "Streaming stop requested");
+    if (was_playing) notify_event(AUDIO_PLAYER_EVT_STOPPED, NULL);
 }
 
 void audio_player_set_volume(int volume) {

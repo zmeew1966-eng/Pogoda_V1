@@ -70,10 +70,7 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     uint16_t rx = read_avg(0xD0, 4);
     uint16_t ry = read_avg(0x90, 4);
 
-    /* Affine fit v3 (2026-10-15, 5 markers TL/TR/BL/BR/CC):
-     *   screen_x =   0.00008172*raw_x - 0.12749*raw_y + 507.43
-     *   screen_y = - 0.08656*raw_x   + 0.0011425*raw_y + 332.18
-     * Fit residuals <= 2 px on all 5 points. */
+    /* Affine fit (unchanged) */
     int32_t x = (int32_t)(0.00008172f * (float)rx - 0.12749f   * (float)ry + 507.43f);
     int32_t y = (int32_t)(-0.08656f   * (float)rx + 0.0011425f * (float)ry + 332.18f);
 
@@ -82,8 +79,12 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     if (y < 0) y = 0;
     if (y >= SCREEN_H) y = SCREEN_H - 1;
 
-    data->point.x = (lv_coord_t)x;
-    /* Натуральный скролл: при drag инвертируем Y, при tap — нет. */
+    /* Panel mounted 180-deg rotated: rotate touch output by 180. */
+    int32_t xr = SCREEN_W - 1 - x;
+    int32_t yr = SCREEN_H - 1 - y;
+
+    data->point.x = (lv_coord_t)xr;
+
     if (s_touch_y_start < 0) {
         s_touch_y_start = (int16_t)y;
         s_touch_moved   = false;
@@ -91,9 +92,9 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         int16_t dy = (int16_t)y - s_touch_y_start;
         if (dy > 8 || dy < -8) s_touch_moved = true;
     }
-    data->point.y = s_touch_moved ? (lv_coord_t)(SCREEN_H - 1 - y) : (lv_coord_t)y;
-    data->state = LV_INDEV_STATE_PRESSED;
+    data->point.y = s_touch_moved ? (lv_coord_t)y : (lv_coord_t)yr;
 
+    data->state = LV_INDEV_STATE_PRESSED;
 }
 
 esp_err_t touch_init(void)

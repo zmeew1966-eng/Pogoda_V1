@@ -95,7 +95,7 @@ esp_err_t display_init(void)
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel_handle, false));
     ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel_handle, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel_handle, true, false));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel_handle, false, true));
     ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel_handle, 0, 0));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel_handle, true));
 

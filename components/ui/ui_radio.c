@@ -89,6 +89,73 @@ static void radio_toast(const char *msg)
 }
 
 /* ============================================================
+ * Player sub-label helpers + audio-player event bridge
+ * (registered in ui_radio_init; called from audio-task context,
+ *  so everything is marshalled to LVGL thread via lv_async_call).
+ * ============================================================ */
+static void set_player_sub_codec(void)
+{
+    if (!s_player_sub) return;
+    audio_player_codec_t c = audio_player_get_codec();
+    const char *cs = (c == AUDIO_CODEC_AAC) ? "AAC"
+                    : (c == AUDIO_CODEC_MP3) ? "MP3" : "?";
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%s | LIVE", cs);
+    lv_label_set_text(s_player_sub, buf);
+    lv_obj_set_style_text_color(s_player_sub, lv_color_hex(0xA78BFA), 0);
+}
+
+static void set_player_sub_error(const char *reason)
+{
+    if (!s_player_sub) return;
+    lv_label_set_text(s_player_sub, "Error");
+    lv_obj_set_style_text_color(s_player_sub, lv_color_hex(0xEF4444), 0);
+    if (reason && reason[0]) radio_toast(reason);
+}
+
+typedef struct {
+    audio_player_event_t evt;
+    char *reason;
+} radio_evt_t;
+
+static void radio_evt_async(void *arg)
+{
+    radio_evt_t *e = (radio_evt_t *)arg;
+    if (!e) return;
+    switch (e->evt) {
+    case AUDIO_PLAYER_EVT_PLAYING:
+        s_playing = true;
+        if (s_lbl_pp) lv_label_set_text(s_lbl_pp, "||");
+        set_player_sub_codec();
+        break;
+    case AUDIO_PLAYER_EVT_STOPPED:
+        /* user-initiated; UI already updated by caller */
+        break;
+    case AUDIO_PLAYER_EVT_ERROR:
+        s_playing = false;
+        if (s_lbl_pp) lv_label_set_text(s_lbl_pp, ">");
+        set_player_sub_error(e->reason);
+        refresh_station_list();
+        ESP_LOGW(TAG, "Audio error: %s", e->reason ? e->reason : "?");
+        break;
+    }
+    free(e->reason);
+    free(e);
+}
+
+static void audio_event_cb(audio_player_event_t evt, const char *reason)
+{
+    radio_evt_t *e = (radio_evt_t *)calloc(1, sizeof(*e));
+    if (!e) return;
+    e->evt = evt;
+    e->reason = reason ? strdup(reason) : NULL;
+    if (lv_async_call(radio_evt_async, e) != LV_RESULT_OK) {
+        free(e->reason);
+        free(e);
+    }
+}
+
+/* ============================================================
  * NVS async init (must run in a task with DRAM stack — LVGL
  * handler task stack is in PSRAM, calling nvs_* from there
  * triggers assert in spi_flash_disable_interrupts_caches).
@@ -184,7 +251,13 @@ static void populate_stations_page(void)
         lv_obj_set_flex_grow(lbl, 1);
 
         lv_obj_t *badge = lv_label_create(row);
-        lv_label_set_text(badge, is_playing ? "ON AIR" : "MP3");
+        const char *surl = station_store_get_url(i);
+        audio_player_codec_t bcodec = audio_player_url_codec(surl ? surl : "");
+        const char *bcs = (bcodec == AUDIO_CODEC_AAC) ? "AAC" : "MP3";
+        char bbuf[24];
+        if (is_playing) snprintf(bbuf, sizeof(bbuf), "%s | ON AIR", bcs);
+        else            snprintf(bbuf, sizeof(bbuf), "%s", bcs);
+        lv_label_set_text(badge, bbuf);
         lv_obj_set_style_text_font(badge, &jetbrains_mono_14, 0);
         lv_obj_set_style_text_color(badge, lv_color_hex(is_playing ? 0x60a5fa : 0x93c5fd), 0);
         lv_obj_set_style_text_opa(badge, is_playing ? LV_OPA_COVER : LV_OPA_70, 0);
@@ -251,12 +324,18 @@ static void station_click_cb(lv_event_t *e)
     ESP_LOGI(TAG, "PLAY idx=%d name=%s url=%s", idx, nm ? nm : "?", url);
 
     s_current_index = idx;
-    s_playing = true;
-    audio_player_play(url);
+    esp_err_t perr = audio_player_play(url);
 
-    if (s_lbl_pp) lv_label_set_text(s_lbl_pp, "||");
     if (s_player_name) lv_label_set_text(s_player_name, (nm && nm[0]) ? nm : "?");
-    if (s_player_sub)  lv_label_set_text(s_player_sub, "Live Stream");
+    if (perr == ESP_OK) {
+        s_playing = true;
+        if (s_lbl_pp) lv_label_set_text(s_lbl_pp, "||");
+        set_player_sub_codec();
+    } else {
+        s_playing = false;
+        if (s_lbl_pp) lv_label_set_text(s_lbl_pp, ">");
+        set_player_sub_error("Play failed");
+    }
 
     lv_obj_add_flag(s_view_stations, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(s_view_player, LV_OBJ_FLAG_HIDDEN);
@@ -314,8 +393,14 @@ static void toggle_play_pause(void)
     } else {
         const char *url = station_store_get_url(s_current_index);
         if (!url || !url[0]) return;
-        audio_player_play(url);
-        s_playing = true;
+        esp_err_t perr = audio_player_play(url);
+        if (perr != ESP_OK) {
+            s_playing = false;
+            set_player_sub_error("Play failed");
+        } else {
+            s_playing = true;
+            set_player_sub_codec();
+        }
     }
     update_player_ui();
     refresh_station_list();
@@ -376,6 +461,8 @@ void ui_radio_init(void)
 {
     if (s_initialized) return;
     s_initialized = true;
+
+    audio_player_set_event_cb(audio_event_cb);
 
     /* NVS init deferred to ui_radio_show() via schedule_store_init() */
 
@@ -528,7 +615,7 @@ void ui_radio_init(void)
 
     lv_obj_t *btn_pp = lv_button_create(pp_stop_row);
     lv_obj_set_size(btn_pp, 52, 52);
-    lv_obj_set_style_radius(btn_pp, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_radius(btn_pp, 8, 0);
     lv_obj_set_style_bg_color(btn_pp, lv_color_hex(0x3B82F6), 0);
     lv_obj_set_style_border_width(btn_pp, 0, 0);
     lv_obj_add_event_cb(btn_pp, play_pause_cb, LV_EVENT_CLICKED, NULL);
@@ -541,7 +628,7 @@ void ui_radio_init(void)
     /* Circular STOP button with white square inside */
     lv_obj_t *btn_stop = lv_button_create(pp_stop_row);
     lv_obj_set_size(btn_stop, 52, 52);
-    lv_obj_set_style_radius(btn_stop, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_radius(btn_stop, 8, 0);
     lv_obj_set_style_bg_color(btn_stop, lv_color_hex(0xDC2626), 0);
     lv_obj_set_style_bg_color(btn_stop, lv_color_hex(0x991B1B), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(btn_stop, 0, 0);

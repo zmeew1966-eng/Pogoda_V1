@@ -1,5 +1,8 @@
 .\.gitignore
 .\CMakeLists.txt
+.\components\alert_client\alert_client.c
+.\components\alert_client\CMakeLists.txt
+.\components\alert_client\include\alert_client.h
 .\components\audio_player\audio_player.c
 .\components\audio_player\CMakeLists.txt
 .\components\audio_player\idf_component.yml
@@ -45,6 +48,7 @@
 .\components\ui\fonts\montserrat_bold_48.c
 .\components\ui\fonts\montserrat_bold_80.c
 .\components\ui\include\ui.h
+.\components\ui\include\ui_alerts.h
 .\components\ui\include\ui_aqi.h
 .\components\ui\include\ui_brightness.h
 .\components\ui\include\ui_chart.h
@@ -56,6 +60,7 @@
 .\components\ui\include\ui_space_month.h
 .\components\ui\include\ui_space_sun.h
 .\components\ui\ui.c
+.\components\ui\ui_alerts.c
 .\components\ui\ui_aqi.c
 .\components\ui\ui_brightness.c
 .\components\ui\ui_chart.c
@@ -78,6 +83,8 @@
 .\deepseek_json_v11_20261023_210000.json
 .\deepseek_json_v12_20261025.json
 .\deepseek_json_v13_20261026.json
+.\deepseek_json_v14_20261026.json
+.\deepseek_json_v15_20261026.json
 .\deepseek_json_v9_20261021_220547.json
 .\dependencies.lock
 .\main\CMakeLists.txt
