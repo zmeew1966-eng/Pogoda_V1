@@ -85,6 +85,7 @@
 .\deepseek_json_v13_20261026.json
 .\deepseek_json_v14_20261026.json
 .\deepseek_json_v15_20261026.json
+.\deepseek_json_v16_20261026.json
 .\deepseek_json_v9_20261021_220547.json
 .\dependencies.lock
 .\main\CMakeLists.txt
