@@ -19,6 +19,18 @@ static double s_geo_lon = 37.6156;
 static char   s_geo_city[64] = "";
 static volatile bool s_geo_done = false;
 
+/* ---- card status dot automaton ---- */
+#define WIFI_OFFLINE_LONG_US  (30LL * 1000000LL)  /* 30 s */
+
+typedef struct {
+    bool     wifi_ever_connected;
+    bool     offline_long_fired;
+    int64_t  boot_us;
+    int64_t  lost_since_us;   /* 0 = WiFi up right now */
+} net_state_t;
+
+static net_state_t s_net = {0};
+
 static esp_err_t geo_detect(void)
 {
     const char *url = "http://ip-api.com/json/?fields=status,city,lat,lon&lang=ru";
@@ -144,10 +156,18 @@ static void weather_task(void *arg)
             if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
                 if (err == ESP_OK) {
                     ui_update_weather(&w);
-                    ui_set_cards_dots_color(lv_color_hex(0x00FF00));
+                    ui_set_dot_state_card(UI_CARD_HUM,   UI_DOT_OK);
+                    ui_set_dot_state_card(UI_CARD_PRESS, UI_DOT_OK);
+                    ui_set_dot_state_card(UI_CARD_WIND,  UI_DOT_OK);
+                    ui_set_dot_state_card(UI_CARD_UV,    UI_DOT_OK);
+                    ui_set_dot_state_card(UI_CARD_AQI,   UI_DOT_OK);
                 } else {
                     ESP_LOGW(TAG, "OWM fetch failed: %s", esp_err_to_name(err));
-                    ui_set_cards_dots_color(lv_color_hex(0xFF0000));
+                    ui_set_dot_state_card(UI_CARD_HUM,   UI_DOT_FETCH_FAIL);
+                    ui_set_dot_state_card(UI_CARD_PRESS, UI_DOT_FETCH_FAIL);
+                    ui_set_dot_state_card(UI_CARD_WIND,  UI_DOT_FETCH_FAIL);
+                    ui_set_dot_state_card(UI_CARD_UV,    UI_DOT_FETCH_FAIL);
+                    ui_set_dot_state_card(UI_CARD_AQI,   UI_DOT_FETCH_FAIL);
                 }
                 xSemaphoreGive(s_lvgl_mutex);
             }
@@ -171,8 +191,9 @@ static void weather_task(void *arg)
             if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
                 if (sw_err == ESP_OK) {
                     ui_update_kp(&sw);
+                    ui_set_dot_state_card(UI_CARD_KP, UI_DOT_OK);
                 } else {
-                    ui_set_kp_dot_error();
+                    ui_set_dot_state_card(UI_CARD_KP, UI_DOT_FETCH_FAIL);
                 }
                 xSemaphoreGive(s_lvgl_mutex);
             }
@@ -272,8 +293,27 @@ static void clock_task(void *arg)
             }
             ui_update_wifi_state(_wc, _wr);
             ui_update_city(s_geo_city);
-            if (!_wc) {
-                ui_set_cards_dots_color(lv_color_hex(0xFF0000));
+
+            /* --- dot-state automaton --- */
+            int64_t now_us = esp_timer_get_time();
+            if (_wc) {
+                s_net.wifi_ever_connected = true;
+                s_net.lost_since_us       = 0;
+                s_net.offline_long_fired  = false;
+                /* OK/FAIL per card is set by weather_task right after fetch */
+            } else {
+                if (s_net.lost_since_us == 0) {
+                    s_net.lost_since_us = now_us;
+                }
+                int64_t down_us = now_us - s_net.lost_since_us;
+                bool boot_phase = (!s_net.wifi_ever_connected) &&
+                                  (now_us - s_net.boot_us < WIFI_OFFLINE_LONG_US);
+                if (!boot_phase && down_us >= WIFI_OFFLINE_LONG_US &&
+                    !s_net.offline_long_fired) {
+                    s_net.offline_long_fired = true;
+                    ui_set_dot_state_all(UI_DOT_OFFLINE);
+                }
+                /* 1..29 s without WiFi: keep last known color, no change */
             }
             xSemaphoreGive(s_lvgl_mutex);
         }
@@ -288,6 +328,10 @@ void app_main(void)
     esp_log_level_set("esp-tls", ESP_LOG_DEBUG);
     esp_log_level_set("esp_tls", ESP_LOG_DEBUG);
     ESP_LOGI(TAG, "=== Pogoda_V1 starting ===");
+    s_net.boot_us = esp_timer_get_time();
+    s_net.wifi_ever_connected = false;
+    s_net.offline_long_fired   = false;
+    s_net.lost_since_us        = 0;
     s_lvgl_mutex = xSemaphoreCreateMutex();
     check_heap("boot");
     log_heap("boot");

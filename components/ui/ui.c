@@ -12,6 +12,7 @@ static void forecast_btn_cb(lv_event_t *e);
 
 static const char *TAG = "UI";
 
+#define COL_NO_DATA  0x808080   /* gray: no data yet (boot) */
 #define S_MOSCOW    "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2\xD0\xB0"
 #define S_OKT       "\xD0\xBE\xD0\xBA\xD1\x82"
 #define S_CLOUDY    "\xD0\x9E\xD0\xB1\xD0\xBB\xD0\xB0\xD1\x87\xD0\xBD\xD0\xBE"
@@ -137,6 +138,7 @@ static lv_obj_t *s_lbl_aqi_status;
 /* --- auto-added by patch_C2 --- */
 static lv_obj_t *s_lbl_city = NULL;
 static lv_obj_t *s_lbl_wifi_icon = NULL;
+static lv_obj_t *s_card_dot[UI_CARD_COUNT];
 static lv_obj_t *s_dot_hint[8];
 static int       s_dot_hint_n = 0;
 
@@ -152,16 +154,16 @@ static lv_obj_t *make_transparent(lv_obj_t *parent)
 }
 
 /* --- hint dot helper (added by patch_card_hints) --- */
-static void make_hint_dot(lv_obj_t *parent)
+static lv_obj_t *make_hint_dot(lv_obj_t *parent)
 {
     lv_obj_t *dot = lv_obj_create(parent);
     lv_obj_set_size(dot, 6, 6);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(dot, lv_color_hex(0x7FD4FF), 0);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(UI_DOT_COLOR_BOOT), 0);
     lv_obj_set_style_bg_opa(dot, 255, 0);
     lv_obj_set_style_border_width(dot, 0, 0);
     lv_obj_set_style_shadow_width(dot, 0, 0);
-    lv_obj_set_style_shadow_color(dot, lv_color_hex(0x7FD4FF), 0);
+    lv_obj_set_style_shadow_color(dot, lv_color_hex(UI_DOT_COLOR_BOOT), 0);
     lv_obj_set_style_shadow_opa(dot, 160, 0);
     lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE);
@@ -171,6 +173,7 @@ static void make_hint_dot(lv_obj_t *parent)
     if (s_dot_hint_n < (int)(sizeof(s_dot_hint)/sizeof(s_dot_hint[0]))) {
         s_dot_hint[s_dot_hint_n++] = dot;
     }
+    return dot;
 }
 /* --------------------------------------------------- */
 
@@ -204,7 +207,7 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
 
 static void build_card_ext(lv_obj_t *cards, int x, int y, int w, int h,
                            const char *title, lv_obj_t **out_value,
-                           const char *default_value, const char *unit, bool has_hint)
+                           const char *default_value, const char *unit, bool has_hint, ui_card_t card_id)
 {
     lv_obj_t *c = make_card(cards);
     lv_obj_set_size(c, w, h);
@@ -219,14 +222,17 @@ static void build_card_ext(lv_obj_t *cards, int x, int y, int w, int h,
                                LV_FLEX_ALIGN_END);
     lv_obj_set_style_pad_gap(row, 3, 0);
 
-    *out_value = make_label(row, default_value, &montserrat_24, lv_color_white());
+    *out_value = make_label(row, default_value, &montserrat_24, lv_color_hex(COL_NO_DATA)); /* value: gray until first fetch */
 
     if (unit && unit[0]) {
         lv_obj_t *u = make_label(row, unit, &montserrat_14, lv_color_hex(0xB0C8E0));
         lv_obj_set_style_pad_bottom(u, 4, 0);
     }
 
-    if (has_hint) make_hint_dot(c);
+    if (has_hint) {
+        lv_obj_t *dot = make_hint_dot(c);
+        if (card_id < UI_CARD_COUNT) s_card_dot[card_id] = dot;
+    }
 }
 
 static void radio_clicked_cb(lv_event_t *e)
@@ -383,8 +389,8 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
 
     
     /* UV Index label moved to cards */
-s_lbl_temp = make_label(hero, "+7\xC2\xB0",
-                            &montserrat_bold_80, lv_color_white());
+s_lbl_temp = make_label(hero, "0\xC2\xB0",
+                            &montserrat_bold_80, lv_color_hex(COL_NO_DATA));
 
     lv_obj_t *wcol = make_transparent(hero);
     lv_obj_set_flex_flow(wcol, LV_FLEX_FLOW_COLUMN);
@@ -393,13 +399,13 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
                                 LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_gap(wcol, 4, 0);
 
-    s_lbl_icon = make_label(wcol, ICON_SUN, &fa_solid_48, lv_color_hex(0xFFE066));
-    s_lbl_cond  = make_label(wcol, S_CLOUDY, &montserrat_16, lv_color_white());
+    s_lbl_icon = make_label(wcol, ICON_CLOUD, &fa_solid_48, lv_color_hex(COL_NO_DATA));
+    s_lbl_cond  = make_label(wcol, "\xE2\x80\x94", &montserrat_16, lv_color_hex(COL_NO_DATA));
     lv_label_set_long_mode(s_lbl_cond, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(s_lbl_cond, 260);
     lv_obj_set_style_text_align(s_lbl_cond, LV_TEXT_ALIGN_CENTER, 0);
-    s_lbl_feels = make_label(wcol, S_FEELS, &montserrat_16,
-                                   lv_color_hex(0xA8C0D8));
+    s_lbl_feels = make_label(wcol, "\xD0\xBE\xD1\x89\xD1\x83\xD1\x89\xD0\xB0\xD0\xB5\xD1\x82\xD1\x81\xD1\x8F 0\xC2\xB0", &montserrat_16,
+                                   lv_color_hex(COL_NO_DATA));
 
     /* Hero hint "prognoz ->" (added by patch_hero_hint) */
     {
@@ -438,9 +444,9 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     const int x1 = 0, x2 = x1 + cw + gap, x3 = x2 + cw + gap;
     const int y1 = 0, y2 = y1 + ch + gap;
 
-    build_card_ext(cards, x1, y1, cw, ch, S_HUMIDITY, &s_lbl_humid_val,  "78",   U_PERCENT, true);
-    build_card_ext(cards, x2, y1, cw, ch, S_PRESSURE, &s_lbl_press_val,  "745",  U_MMHG, true);
-    build_card_ext(cards, x3, y1, cw, ch, S_WIND,     &s_lbl_wind_val,   "3.2",  U_MS, false);
+    build_card_ext(cards, x1, y1, cw, ch, S_HUMIDITY, &s_lbl_humid_val,  "0",    U_PERCENT, true, UI_CARD_HUM);
+    build_card_ext(cards, x2, y1, cw, ch, S_PRESSURE, &s_lbl_press_val,  "0",    U_MMHG,    true, UI_CARD_PRESS);
+    build_card_ext(cards, x3, y1, cw, ch, S_WIND,     &s_lbl_wind_val,   "0",    U_MS,      true, UI_CARD_WIND);
     lv_obj_t *uv_card = make_card(cards);
     lv_obj_set_size(uv_card, cw, ch);
     lv_obj_set_pos(uv_card, x1, y2);
@@ -453,7 +459,7 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     s_uv_circle = lv_obj_create(uv_row);
     lv_obj_set_size(s_uv_circle, 34, 34);
     lv_obj_set_style_radius(s_uv_circle, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(s_uv_circle, lv_color_hex(0x808080), 0); /* Серый до загрузки */
+    lv_obj_set_style_bg_color(s_uv_circle, lv_color_hex(COL_NO_DATA), 0); /* gray until first fetch */
     lv_obj_set_style_bg_opa(s_uv_circle, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_uv_circle, 0, 0);
     lv_obj_set_style_pad_all(s_uv_circle, 0, 0);
@@ -475,6 +481,7 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     lv_obj_add_flag(s_uv_dot, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_obj_add_flag(s_uv_dot, LV_OBJ_FLAG_FLOATING);
     lv_obj_align(s_uv_dot, LV_ALIGN_TOP_RIGHT, -4, 4);
+    s_card_dot[UI_CARD_UV] = s_uv_dot;
     lv_obj_t *kp_card = make_card(cards);
     lv_obj_set_size(kp_card, cw, ch);
     lv_obj_set_pos(kp_card, x2, y2);
@@ -487,7 +494,7 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     s_kp_circle = lv_obj_create(row);
     lv_obj_set_size(s_kp_circle, 34, 34);
     lv_obj_set_style_radius(s_kp_circle, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(s_kp_circle, lv_color_hex(0x00FF00), 0);
+    lv_obj_set_style_bg_color(s_kp_circle, lv_color_hex(COL_NO_DATA), 0);
     lv_obj_set_style_bg_opa(s_kp_circle, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_kp_circle, 0, 0);
     lv_obj_set_style_pad_all(s_kp_circle, 0, 0);
@@ -496,8 +503,8 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     s_lbl_kp_val = make_label(s_kp_circle, "0", &montserrat_24, lv_color_hex(0x000000));
     lv_obj_center(s_lbl_kp_val);
     
-    make_hint_dot(kp_card);
-    if (s_dot_hint_n > 0) s_kp_dot = s_dot_hint[s_dot_hint_n - 1];
+    s_kp_dot = make_hint_dot(kp_card);
+    s_card_dot[UI_CARD_KP] = s_kp_dot;
 
     /* Hooked to chart overlay: attach click handlers to humidity/pressure cards. */
     {
@@ -540,18 +547,18 @@ s_lbl_temp = make_label(hero, "+7\xC2\xB0",
     s_aqi_badge_main = badge;
         lv_obj_set_size(badge, 34, 34);
     lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(badge, lv_color_hex(0x22C55E), 0);
+    lv_obj_set_style_bg_color(badge, lv_color_hex(COL_NO_DATA), 0);
     lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(badge, 0, 0);
     lv_obj_set_style_pad_all(badge, 0, 0);
     lv_obj_remove_flag(badge, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_lbl_aqi_badge = make_label(badge, "42", &montserrat_24, lv_color_hex(0x052E14));
+    s_lbl_aqi_badge = make_label(badge, "0",  &montserrat_24, lv_color_white());
     lv_obj_center(s_lbl_aqi_badge);
 
-    s_lbl_aqi_status = make_label(aqi_row, S_GOOD, &montserrat_16,
-                                          lv_color_hex(0x4ADE80));
-    make_hint_dot(aqi);
+    s_lbl_aqi_status = make_label(aqi_row, "\xE2\x80\x94", &montserrat_16,
+                                          lv_color_hex(COL_NO_DATA));
+    s_card_dot[UI_CARD_AQI] = make_hint_dot(aqi);
     enable_click_bubble_tree(aqi);
 }
 
@@ -613,13 +620,7 @@ void ui_update_weather(const owm_weather_t *w)
         }
         lv_obj_set_style_text_color(s_lbl_uvi, txt_col, 0);
 
-        /* Точка становится зелёной, когда данные получены */
-        if (s_uv_dot) {
-            lv_obj_set_style_bg_color(s_uv_dot, lv_color_hex(0x00FF00), 0);
-            lv_obj_set_style_shadow_color(s_uv_dot, lv_color_hex(0x00FF00), 0);
-            lv_obj_set_style_shadow_width(s_uv_dot, 4, 0);
-            lv_obj_set_style_shadow_opa(s_uv_dot, LV_OPA_50, 0);
-        }
+
     }
 
     /* 2. Alert Banner */
@@ -714,6 +715,14 @@ void ui_update_weather(const owm_weather_t *w)
     if (s_lbl_icon && w->icon_code[0]) {
         lv_label_set_text(s_lbl_icon, ui_weather_icon_from_owm(w->icon_code));
     }
+    /* data-arrived: restore normal colors */
+    if (s_lbl_temp)  lv_obj_set_style_text_color(s_lbl_temp,  lv_color_white(), 0);
+    if (s_lbl_cond)  lv_obj_set_style_text_color(s_lbl_cond,  lv_color_white(), 0);
+    if (s_lbl_feels) lv_obj_set_style_text_color(s_lbl_feels, lv_color_hex(0xA8C0D8), 0);
+    if (s_lbl_humid_val) lv_obj_set_style_text_color(s_lbl_humid_val, lv_color_white(), 0);
+    if (s_lbl_press_val) lv_obj_set_style_text_color(s_lbl_press_val, lv_color_white(), 0);
+    if (s_lbl_wind_val)  lv_obj_set_style_text_color(s_lbl_wind_val,  lv_color_white(), 0);
+    if (s_lbl_icon)      lv_obj_set_style_text_color(s_lbl_icon,      lv_color_hex(0xFFE066), 0);
     ESP_LOGI(TAG, "ui_update_weather applied");
 }
 
@@ -801,6 +810,7 @@ void ui_init(void)
     s_alert_blink_timer = lv_timer_create(alert_blink_cb, 2000, NULL);
     lv_timer_pause(s_alert_blink_timer);
     ui_kp_init();
+    ui_set_dot_state_all(UI_DOT_BOOT);
 }
 /* --- public functions added by patch_C2 --- */
 void ui_update_city(const char *city)
@@ -822,13 +832,41 @@ void ui_update_wifi_state(bool connected, int8_t rssi)
     }
 }
 
+static uint32_t dot_state_to_color(ui_dot_state_t s)
+{
+    switch (s) {
+        case UI_DOT_OK:         return UI_DOT_COLOR_OK;
+        case UI_DOT_FETCH_FAIL: return UI_DOT_COLOR_FAIL;
+        case UI_DOT_OFFLINE:    return UI_DOT_COLOR_OFFLINE;
+        case UI_DOT_BOOT:
+        default:                return UI_DOT_COLOR_BOOT;
+    }
+}
+
+void ui_set_dot_state_card(ui_card_t card, ui_dot_state_t s)
+{
+    if (card >= UI_CARD_COUNT) return;
+    lv_obj_t *dot = s_card_dot[card];
+    if (!dot) return;
+    lv_color_t c = lv_color_hex(dot_state_to_color(s));
+    lv_obj_set_style_bg_color(dot, c, 0);
+    lv_obj_set_style_shadow_color(dot, c, 0);
+}
+
+void ui_set_dot_state_all(ui_dot_state_t s)
+{
+    for (int i = 0; i < UI_CARD_COUNT; i++) {
+        ui_set_dot_state_card((ui_card_t)i, s);
+    }
+}
+
+/* legacy aliases */
 void ui_set_cards_dots_color(lv_color_t c)
 {
-    for (int i = 0; i < s_dot_hint_n; i++) {
-        if (!s_dot_hint[i]) continue;
-        if (s_dot_hint[i] == s_kp_dot) continue;  /* Kp dot has its own lifecycle */
-        lv_obj_set_style_bg_color(s_dot_hint[i], c, 0);
-        lv_obj_set_style_shadow_color(s_dot_hint[i], c, 0);
+    for (int i = 0; i < UI_CARD_COUNT; i++) {
+        if (!s_card_dot[i]) continue;
+        lv_obj_set_style_bg_color(s_card_dot[i], c, 0);
+        lv_obj_set_style_shadow_color(s_card_dot[i], c, 0);
     }
 }
 
@@ -853,18 +891,12 @@ void ui_update_kp(const space_weather_t *sw)
     if (s_kp_circle) {
         lv_obj_set_style_bg_color(s_kp_circle, lv_color_hex(kp_col), 0);
     }
-    if (s_kp_dot) {
-        lv_obj_set_style_bg_color(s_kp_dot, lv_color_hex(kp_col), 0);
-        lv_obj_set_style_shadow_color(s_kp_dot, lv_color_hex(kp_col), 0);
-    }
+
 }
 
 void ui_set_kp_dot_error(void)
 {
-    if (s_kp_dot) {
-        lv_obj_set_style_bg_color(s_kp_dot, lv_color_hex(0xFF0000), 0);
-        lv_obj_set_style_shadow_color(s_kp_dot, lv_color_hex(0xFF0000), 0);
-    }
+    ui_set_dot_state_card(UI_CARD_KP, UI_DOT_FETCH_FAIL);
 }
 
 /* ============================================================
