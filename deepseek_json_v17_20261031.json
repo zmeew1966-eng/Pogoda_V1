@@ -1,0 +1,125 @@
+{
+  "project": {
+    "name": "Pogoda_V1 (Weather Station 480x320 + Radio + Web UI + Space Weather + Sun X-Ray + Alerts)",
+    "version": 17,
+    "status": "STABLE. Per-card status dots (boot/ok/fail/offline) live, 30s offline threshold. Boot-state: gray zeros on all data fields until first successful fetch. ESP-NOW sensor hub planned (up to 5x ESP32-C3 remote temp sensors).",
+    "build": { "idf": "v6.1", "lvgl": "9.2.2", "partition_size_mb": 4.0 },
+    "app_version_at_build": "v16-report-2026-10-31-1-g7d83a8 (was the parent of v17; after commit b95e60a)"
+  },
+  "hardware": {
+    "mcu": "ESP32-S3 N16R8 (16MB Flash, 8MB PSRAM)",
+    "display": { "controller": "ILI9488", "resolution": "480x320", "bus": "SPI2_HOST @ 60 MHz", "orientation": "mounted 180-deg rotated (mirror false,true + touch rotated in driver)" },
+    "touch": { "controller": "XPT2046", "bus": "SPI3_HOST" }
+  },
+  "components": {
+    "alert_client": {
+      "files": ["alert_client.c", "alert_client.h", "CMakeLists.txt"],
+      "sources": {
+        "atom": "https://meteoinfo.ru/hmc-output/cap/cap-feed/ru/atom.xml",
+        "cap":  "https://meteoinfo.ru/hmc-output/cap/cap-feed/ru/<id>.xml"
+      },
+      "filter": "strstr(summary, 'Московская') || strstr(summary, 'Москва')",
+      "poll_interval_min": 20,
+      "nvs_namespace": "alerts",
+      "nvs_key": "read_ids",
+      "nvs_writer": "alert_nvs_task (DRAM stack, triggered via xTaskNotifyGive)"
+    },
+    "ui_alerts": {
+      "files": ["ui_alerts.c", "ui_alerts.h"],
+      "screen": "fullscreen overlay, page-based cards (1 per page), no close button, only 'Понятно, спасибо'",
+      "icon": "colored circle 26x26 with bold '!', offset -5px X, pulse 2s blink"
+    },
+    "audio_player": {
+      "files": ["audio_player.c", "audio_player.h", "CMakeLists.txt", "idf_component.yml"],
+      "event_api": {
+        "set_cb": "audio_player_set_event_cb(audio_player_event_cb_t)",
+        "events": ["AUDIO_PLAYER_EVT_PLAYING", "AUDIO_PLAYER_EVT_STOPPED", "AUDIO_PLAYER_EVT_ERROR"],
+        "callback_context": "audio-task (NOT LVGL). Marshal via lv_async_call()."
+      },
+      "codec_api": {
+        "get_codec": "audio_player_get_codec() -> AUDIO_CODEC_{NONE,MP3,AAC}",
+        "url_codec": "audio_player_url_codec(url) -> AUDIO_CODEC_{MP3,AAC}"
+      },
+      "stall_watchdog": "AUDIO_STALL_TIMEOUT_US = 15 s without a decoded frame -> notify_error('No audio data')"
+    },
+    "ui_brightness": {
+      "files": ["ui_brightness.c", "ui_brightness.h"],
+      "save_policy": "save-on-release (LV_EVENT_RELEASED), no OK button",
+      "nvs": { "namespace": "storage", "key": "brightness", "type": "i32", "debounce_ms": 300, "min": 10, "default": 50, "max": 100 }
+    },
+    "ui_card_dots": {
+      "files": ["ui.c", "include/ui.h"],
+      "api": ["ui_set_dot_state_all(ui_dot_state_t)", "ui_set_dot_state_card(ui_card_t, ui_dot_state_t)"],
+      "card_enum": ["UI_CARD_HUM", "UI_CARD_PRESS", "UI_CARD_WIND", "UI_CARD_UV", "UI_CARD_KP", "UI_CARD_AQI", "UI_CARD_COUNT"],
+      "state_enum": ["UI_DOT_BOOT", "UI_DOT_OK", "UI_DOT_FETCH_FAIL", "UI_DOT_OFFLINE"],
+      "colors": { "boot": "0x7FD4FF", "ok": "0x00FF00", "fail": "0xFF0000", "offline": "0xFF0000" },
+      "registry": "s_card_dot[UI_CARD_COUNT] populated in build_card_ext(), plus UV dot and Kp dot assigned after creation",
+      "legacy_aliases": ["ui_set_cards_dots_color(lv_color_t)", "ui_set_kp_dot_error()"]
+    },
+    "sensor_hub": {
+      "status": "PLANNED (not yet implemented)",
+      "files_planned": ["sensor_hub.c", "sensor_hub.h", "CMakeLists.txt"],
+      "transport": "ESP-NOW",
+      "sensor_nodes": "up to 5x ESP32-C3",
+      "packet": "struct { uint8_t sensor_id; float temperature; uint32_t seq; }",
+      "channel": "fixed to router channel (1/6/11); C3 sets via esp_wifi_set_channel()",
+      "recv_cb": "queue-only (xQueueSendFromISR), no LVGL/NVS/HTTP in callback",
+      "ui": "tap on hero temperature -> fullscreen overlay with 5 rows (id/temp/status), lv_timer 1s refresh, 5min online timeout",
+      "energy": "C3 deep-sleep between transmissions (~60s interval), no Wi-Fi/AP association",
+      "notes": "does not interfere with internet radio (small rare packets, WIFI_PS_NONE already set, 15s audio stall watchdog)"
+    }
+  },
+  "alerts_algorithms": {
+    "severity_map": { "Moderate": 1, "Severe": 2, "Extreme": 3 },
+    "color_map": { "1": "0xFACC15", "2": "0xFB923C", "3": "0xEF4444" },
+    "auto_popup": "only if severity >= 2 AND unread",
+    "read_state": "NVS: up to 10 most recent IDs, FIFO",
+    "cancel_handling": "msgType=Cancel -> skip, remove from read_ids",
+    "expired_handling": "expires < now -> skip"
+  },
+  "critical_fixes": {
+    "alert_nvs_dram_stack": "NVS write from LVGL (PSRAM stack) triggers spi_flash assert. Fixed: alert_nvs_task with DRAM stack.",
+    "alert_empty_lbl_bug": "s_empty_lbl must be child of s_root, not s_list.",
+    "audio_gen_guarded_error": "notify_error(my_gen, reason) checks s_play_gen == my_gen and s_error_notified.",
+    "audio_error_cleanup": "Early-exit paths free(url) and __atomic_sub_fetch(&s_active_net,1) before notify_error + vTaskDelete.",
+    "touch_180_rotation": "display_mirror(false,true) + touch (x,y)->(W-1-x,H-1-y).",
+    "brightness_i32_key": "NVS key type u8 -> i32.",
+    "v17_card_dots_registry": "s_card_dot[UI_CARD_COUNT] maps card -> dot; ui_set_dot_state_all/card single entry point.",
+    "v17_kp_dot_decoupled": "Kp dot color no longer tied to Kp level; colored only by fetch status (OK/FAIL). Kp circle keeps level color.",
+    "v17_uv_dot_decoupled": "UV dot no longer set green inside ui_update_weather; colored only by weather_task via ui_set_dot_state_card(UI_CARD_UV, ...)",
+    "v17_offline_threshold": "WIFI_OFFLINE_LONG_US = 30s; between loss and threshold dot color is unchanged (no flicker).",
+    "v17_boot_gray_zeros": "COL_NO_DATA=0x808080 on hero temp/cond/feels/icon, hum/press/wind values, UV/Kp/AQI circles, AQI status; restored on first successful ui_update_weather().",
+    "v17_wind_dot_added": "Wind card now has a status dot (previously none).",
+    "pending_sntp_issue": "SNTP does not sync on this network (year 1970 persists 80+ s). Kp dot stays red (fetch fails). Alerts blocked by SNTP wait. Investigate UDP 123 reachability to pool.ntp.org/time.google.com/time.cloudflare.com.",
+    "pending_geo_detect_in_app_main": "app_main calls geo_detect() before WiFi associated -> E (esp-tls) getaddrinfo fails. Redundant: weather_task already does geo_detect after just_conn. Safe to remove."
+  },
+  "changes_since_v16": {
+    "commit": "b95e60a",
+    "tag": "v17-card-dots",
+    "commit_range": "v16-report-2026-10-31..v17-card-dots",
+    "modified_files": [
+      "components/ui/include/ui.h",
+      "components/ui/ui.c",
+      "main/Pogoda_V1.c"
+    ],
+    "stat": "3 files changed, 156 insertions(+), 54 deletions(-)",
+    "key_diffs": [
+      { "file": "components/ui/include/ui.h", "summary": "Added ui_card_t and ui_dot_state_t enums, UI_DOT_COLOR_* macros, ui_set_dot_state_all/card prototypes. Marked ui_set_cards_dots_color / ui_set_kp_dot_error as legacy aliases." },
+      { "file": "components/ui/ui.c", "summary": "COL_NO_DATA 0x808080. s_card_dot[UI_CARD_COUNT] registry. make_hint_dot now returns lv_obj_t* and uses UI_DOT_COLOR_BOOT. build_card_ext(..., ui_card_t card_id) binds dot to card. All data labels created gray: hero temp 0 deg, cond em-dash, feels 0 deg, hum/press/wind 0, UV circle, Kp circle, AQI badge text '0' white on gray, AQI status em-dash, hero icon gray cloud. Removed unconditional UV green and Kp dot level coloring in ui_update_weather/ui_update_kp. New dot_state_to_color / ui_set_dot_state_card / ui_set_dot_state_all. ui_init ends with ui_set_dot_state_all(UI_DOT_BOOT). ui_update_weather ends with restore-colors block before ESP_LOGI applied." },
+      { "file": "main/Pogoda_V1.c", "summary": "Added WIFI_OFFLINE_LONG_US=30s, net_state_t s_net, init in app_main. weather_task: per-card ui_set_dot_state_card for HUM/PRESS/WIND/UV/AQI (OK/FAIL) and KP (OK/FAIL). clock_task: dot-state automaton replaces forced-red call: boot_phase = !ever_connected && (now-boot)<30s; else after down_us>=30s fire ui_set_dot_state_all(UI_DOT_OFFLINE) once. Between 1..29s no change." }
+    ],
+    "new_components": [],
+    "config_changes": []
+  },
+  "next_steps": [
+    "PRIMARY: ESP-NOW sensor hub (5x ESP32-C3 temp sensors). See components.sensor_hub. Steps: (1) C3 firmware with deep-sleep + esp_now_send, (2) sensor_hub component on S3 (init after wifi_manager_init), (3) ui_sensors.c overlay, (4) tap hero temp -> ui_sensors_show().",
+    "Fix SNTP sync: verify UDP 123 to pool.ntp.org / time.google.com / time.cloudflare.com; consider ru.pool.ntp.org. Without it Kp dot stays red and alerts are blocked.",
+    "Remove redundant geo_detect() from app_main (weather_task already does it after just_conn).",
+    "Optional: Kp dot should stay blue (not red) on ESP_ERR_INVALID_STATE (SNTP not ready) — semantically 'boot/waiting', not 'fetch fail'.",
+    "scripts/collect_diffs.ps1: add components/ui/include/ui.h, components/ui/ui.c, main/Pogoda_V1.c to the $files array for future diff reports.",
+    "Open-Meteo 18-day forecast for main charts.",
+    "Web UI: Wi-Fi config + brightness control.",
+    "XRAY 300KB for N8R2.",
+    "Persist last-played station codec in NVS (cosmetic)."
+  ]
+}
