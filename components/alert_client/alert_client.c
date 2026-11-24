@@ -187,6 +187,33 @@ static void parse_cap(const char *url, alert_t *out) {
     }
 }
 
+/* PATCH_V18_ALERT_REGION: bounded substring finder, and Moscow-region test
+   restricted to the current <entry>'s <summary> body. */
+static const char *mem_find(const char *hay, size_t hlen, const char *needle) {
+    size_t nlen = strlen(needle);
+    if (hlen < nlen) return NULL;
+    for (size_t i = 0; i + nlen <= hlen; i++) {
+        if (memcmp(hay + i, needle, nlen) == 0) return hay + i;
+    }
+    return NULL;
+}
+
+static bool entry_is_moscow(const char *entry) {
+    const char *open = strstr(entry, "<summary");
+    if (!open) return false;
+    const char *gt = strchr(open, '>');
+    if (!gt) return false;
+    const char *body = gt + 1;
+    const char *close = strstr(body, "</summary>");
+    if (!close) return false;
+    size_t len = (size_t)(close - body);
+
+    /* "Московская" = D0 9C D0 BE D1 81 D0 BA D0 BE D0 B2 D1 81 D0 BA D0 B0 D1 8F
+       "Москва"     = D0 9C D0 BE D1 81 D0 BA D0 B2 D0 B0 */
+    static const char MSK1[] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA\xD0\xB0\xD1\x8F";
+    static const char MSK2[] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2\xD0\xB0";
+    return mem_find(body, len, MSK1) != NULL || mem_find(body, len, MSK2) != NULL;
+}
 static void poll_once(void) {
     if (!http_get(URL_ATOM, s_atom_buf, ATOM_BUF_SIZE)) {
         ESP_LOGW(TAG, "HTTP failed for atom.xml");
@@ -209,9 +236,17 @@ static void poll_once(void) {
             vTaskDelay(pdMS_TO_TICKS(1));
         }
 
-        if (strstr(summary, "Московская") || strstr(summary, "Москва")) {
-            char *link = strstr(summary, "rel=\"related\"");
-            if (link && (!next || link < next)) {
+        if (entry_is_moscow(entry)) { /* PATCH_V18_ALERT_REGION_USE */
+            /* PATCH_V18_ALERT_LINK: related link is BEFORE summary in atom.xml,
+               so search from entry start (not summary). */
+            char *link = strstr(entry, "rel=\"related\"");
+            if (!link) {
+                ESP_LOGW(TAG, "  Moscow entry: related link not found");
+            } else if (next && link > next) {
+                ESP_LOGW(TAG, "  Moscow entry: related link outside entry");
+                link = NULL;
+            }
+            if (link) {
                 char *href = strstr(link, "href=\"");
                 if (href) {
                     href += 6;
@@ -228,6 +263,12 @@ static void poll_once(void) {
                             
                             if (a.id[0] && a.expires > now) {
                                 a.is_read = is_read(a.id);
+                                /* PATCH_V18_ALERT_DIAG: diagnostic per hit */
+                                ESP_LOGI(TAG, "  hit: id=%s event=^%s^ area=^%s^ sev=%d",
+                                         a.id, a.event, a.area, a.severity);
+                                if (!strstr(a.area, "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA")) {
+                                    ESP_LOGW(TAG, "    WARN: region mismatch in area");
+                                }
                                 if (xSemaphoreTake(s_mtx, portMAX_DELAY) == pdTRUE) {
                                     s_active[found++] = a;
                                     xSemaphoreGive(s_mtx);

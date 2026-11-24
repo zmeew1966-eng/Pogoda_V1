@@ -6,17 +6,19 @@
 
 #include "cJSON.h"
 #include "esp_http_client.h"
+#include "esp_crt_bundle.h"  /* PATCH_V18_CRT_BUNDLE */
 #include "esp_wifi.h"
 
 #include "esp_log.h"
 #include "web_server.h"
-/* --- GEO: auto-detect city by public IP (ip-api.com) --- */
+#include "nvs.h"  /* PATCH_V18_GEO_NVS_TOP */
+/* --- GEO: auto-detect city by public IP (multi-provider chain: ipwho.is -> ipapi.co -> ipinfo.io -> ip-api.com) --- */ /* PATCH_V18_GEO_COMMENT */
 /* forward decl: ui.h is included lower in this file (see geo_detect) */
 void ui_set_coords(double lat, double lon, const char *owm_api_key);
 
 static double s_geo_lat = 55.7522;
 static double s_geo_lon = 37.6156;
-static char   s_geo_city[64] = "";
+static char   s_geo_city[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2\xD0\xB0"; /* PATCH_V18_DEFAULT_CITY: Moscow */
 static volatile bool s_geo_done = false;
 
 /* ---- card status dot automaton ---- */
@@ -31,43 +33,185 @@ typedef struct {
 
 static net_state_t s_net = {0};
 
-static esp_err_t geo_detect(void)
+/* PATCH_V18_GEO_CHAIN: multi-provider geo fallback (ipwho.is -> ipapi.co -> ipinfo.io -> ip-api.com) */
+static bool geo_parse_json(const char *json, double *lat, double *lon,
+                           char *city, size_t city_size)
 {
-    const char *url = "http://ip-api.com/json/?fields=status,city,lat,lon&lang=ru";
-    esp_http_client_config_t cfg = { .url = url, .timeout_ms = 5000 };
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (!c) return ESP_FAIL;
-    esp_err_t err = esp_http_client_open(c, 0);
-    if (err != ESP_OK) { esp_http_client_cleanup(c); return err; }
-    esp_http_client_fetch_headers(c);
-    char buf[512] = {0};
-    int n = esp_http_client_read(c, buf, sizeof(buf) - 1);
-    esp_http_client_close(c);
-    esp_http_client_cleanup(c);
-    if (n <= 0) { ESP_LOGW("GEO", "GEO: empty response"); return ESP_FAIL; }
-    cJSON *r = cJSON_Parse(buf);
-    if (!r) return ESP_FAIL;
-    cJSON *st = cJSON_GetObjectItem(r, "status");
-    if (!cJSON_IsString(st) || strcmp(st->valuestring, "success") != 0) {
-        ESP_LOGW("GEO", "GEO: status != success");
-        cJSON_Delete(r); return ESP_FAIL;
+    cJSON *r = cJSON_Parse(json);
+    if (!r) return false;
+
+    cJSON *suc  = cJSON_GetObjectItem(r, "success");
+    if (cJSON_IsBool(suc) && !cJSON_IsTrue(suc)) { cJSON_Delete(r); return false; }
+    cJSON *errj = cJSON_GetObjectItem(r, "error");
+    if (cJSON_IsBool(errj) && cJSON_IsTrue(errj)) { cJSON_Delete(r); return false; }
+    cJSON *st   = cJSON_GetObjectItem(r, "status");
+    if (cJSON_IsString(st) && strcmp(st->valuestring, "success") != 0) {
+        cJSON_Delete(r); return false;
     }
-    cJSON *jlat = cJSON_GetObjectItem(r, "lat");
-    cJSON *jlon = cJSON_GetObjectItem(r, "lon");
-    cJSON *jcit = cJSON_GetObjectItem(r, "city");
-    if (cJSON_IsNumber(jlat) && cJSON_IsNumber(jlon)) {
-        s_geo_lat = jlat->valuedouble;
-        s_geo_lon = jlon->valuedouble;
+
+    bool have = false;
+    double la = 0.0, lo = 0.0;
+
+    cJSON *jla = cJSON_GetObjectItem(r, "latitude");
+    cJSON *jlo = cJSON_GetObjectItem(r, "longitude");
+    if (cJSON_IsNumber(jla) && cJSON_IsNumber(jlo)) {
+        la = jla->valuedouble; lo = jlo->valuedouble; have = true;
     }
-    if (cJSON_IsString(jcit)) {
-        strncpy(s_geo_city, jcit->valuestring, sizeof(s_geo_city) - 1);
-        s_geo_city[sizeof(s_geo_city) - 1] = 0;
+    if (!have) {
+        jla = cJSON_GetObjectItem(r, "lat");
+        jlo = cJSON_GetObjectItem(r, "lon");
+        if (cJSON_IsNumber(jla) && cJSON_IsNumber(jlo)) {
+            la = jla->valuedouble; lo = jlo->valuedouble; have = true;
+        }
+    }
+    if (!have) {
+        cJSON *jloc = cJSON_GetObjectItem(r, "loc");
+        if (cJSON_IsString(jloc)) {
+            char lbuf[64];
+            strncpy(lbuf, jloc->valuestring, sizeof(lbuf) - 1);
+            lbuf[sizeof(lbuf) - 1] = 0;
+            char *comma = strchr(lbuf, ',');
+            if (comma) {
+                *comma = 0;
+                la = atof(lbuf); lo = atof(comma + 1); have = true;
+            }
+        }
+    }
+
+    if (have) {
+        cJSON *jcit = cJSON_GetObjectItem(r, "city");
+        if (cJSON_IsString(jcit)) {
+            strncpy(city, jcit->valuestring, city_size - 1);
+            city[city_size - 1] = 0;
+        }
+        *lat = la; *lon = lo;
     }
     cJSON_Delete(r);
-    ESP_LOGI("GEO", "GEO: city=%s lat=%.4f lon=%.4f", s_geo_city, s_geo_lat, s_geo_lon);
-    ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
-    s_geo_done = true;
-    return ESP_OK;
+    return have;
+}
+
+typedef struct {
+    const char *url;
+    uint32_t    timeout_ms;
+    bool        need_crt;
+} geo_provider_t;
+
+/* PATCH_V18_GEO_NVS_HELPERS: read/write last working provider index.
+   Write goes through DRAM-stack task because geo_detect() runs in
+   weather_task (PSRAM stack) and nvs_commit disables SPI flash cache. */
+#define GEO_NVS_NS  "geo"
+#define GEO_NVS_KEY "ok_idx"
+
+/* PATCH_V18_GEO_NVS_READ_AT_BOOT: NVS read MUST run on DRAM stack.
+   weather_task uses PSRAM stack; nvs_get_i8 disables SPI flash cache
+   -> assert esp_task_stack_is_sane_cache_disabled. */
+static int s_geo_ok_idx_cached = 0;
+
+static int geo_load_ok_idx_raw(void) {
+    nvs_handle_t h;
+    int8_t v = 0;
+    if (nvs_open(GEO_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_i8(h, GEO_NVS_KEY, &v);
+        nvs_close(h);
+    }
+    return (int)v;
+}
+
+static int geo_load_ok_idx(void) {
+    return s_geo_ok_idx_cached;
+}
+
+static void geo_save_worker(void *arg) {
+    int idx = (int)(intptr_t)arg;
+    nvs_handle_t h;
+    if (nvs_open(GEO_NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i8(h, GEO_NVS_KEY, (int8_t)idx);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    vTaskDelete(NULL);
+}
+
+static void geo_save_ok_idx(int idx) {
+    xTaskCreate(geo_save_worker, "geo_nvs", 3072, (void*)(intptr_t)idx, 3, NULL);
+}
+static const geo_provider_t s_geo_providers[] = {
+    { "https://ipwho.is/",                                          8000, true  },
+    { "https://ipapi.co/json/",                                     8000, true  },
+    { "https://ipinfo.io/json",                                     8000, true  },
+    { "http://ip-api.com/json/?fields=status,city,lat,lon&lang=ru", 5000, false },
+};
+
+static esp_err_t geo_detect(void)
+{
+    const int n_prov = (int)(sizeof(s_geo_providers) / sizeof(s_geo_providers[0]));
+    int start = geo_load_ok_idx();
+    if (start < 0 || start >= n_prov) start = 0;
+    if (start != 0) ESP_LOGI("GEO", "starting from cached provider #%d", start);
+    for (int k = 0; k < n_prov; k++) {
+        int i = (start + k) % n_prov;
+        const geo_provider_t *p = &s_geo_providers[i];
+        ESP_LOGI("GEO", "try #%d (attempt %d/%d): %s", i, k + 1, n_prov, p->url);
+
+        esp_http_client_config_t cfg = {
+            .url               = p->url,
+            .timeout_ms        = p->timeout_ms,
+            .crt_bundle_attach = p->need_crt ? esp_crt_bundle_attach : NULL,
+        };
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        if (!c) { ESP_LOGW("GEO", "  #%d init failed", i); continue; }
+
+        esp_err_t err = esp_http_client_open(c, 0);
+        if (err != ESP_OK) {
+            ESP_LOGW("GEO", "  #%d open failed: %s", i, esp_err_to_name(err));
+            esp_http_client_cleanup(c);
+            continue;
+        }
+        int64_t clen = esp_http_client_fetch_headers(c);
+        int status = esp_http_client_get_status_code(c);
+        if (clen < 0 || status != 200) {
+            ESP_LOGW("GEO", "  #%d HTTP %d clen=%lld", i, status, (long long)clen);
+            esp_http_client_close(c);
+            esp_http_client_cleanup(c);
+            continue;
+        }
+
+        char buf[1024] = {0};
+        int n = esp_http_client_read(c, buf, sizeof(buf) - 1);
+        esp_http_client_close(c);
+        esp_http_client_cleanup(c);
+        if (n <= 0) { ESP_LOGW("GEO", "  #%d empty body", i); continue; }
+
+        double lat = 0.0, lon = 0.0;
+        char city[64] = {0};
+        if (!geo_parse_json(buf, &lat, &lon, city, sizeof(city))) {
+            ESP_LOGW("GEO", "  #%d parse failed", i);
+            continue;
+        }
+        if (lat == 0.0 && lon == 0.0) {
+            ESP_LOGW("GEO", "  #%d zero coords", i);
+            continue;
+        }
+
+        s_geo_lat = lat;
+        s_geo_lon = lon;
+        if (city[0]) {
+            strncpy(s_geo_city, city, sizeof(s_geo_city) - 1);
+            s_geo_city[sizeof(s_geo_city) - 1] = 0;
+        }
+        ESP_LOGI("GEO", "GEO OK #%d: city='%s' lat=%.4f lon=%.4f",
+                 i, s_geo_city, s_geo_lat, s_geo_lon);
+        ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
+        /* PATCH_V18_GEO_CACHE: remember provider for next boot */
+        if (i != start) {
+            ESP_LOGI("GEO", "cached provider updated: %d -> %d", start, i);
+            geo_save_ok_idx(i);
+        }
+        s_geo_done = true;
+        return ESP_OK;
+    }
+    ESP_LOGE("GEO", "all providers failed, keep fallback Moscow");
+    return ESP_FAIL;
 }
 /* ------------------------------------------------------- */
 #include "freertos/task.h"
@@ -77,6 +221,7 @@ static esp_err_t geo_detect(void)
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
+#include "nvs.h"  /* PATCH_V18_GEO_CACHE_INC */
 #include "mdns.h"
 #include "space_weather.h"
 #include "lvgl.h"
@@ -346,6 +491,9 @@ void app_main(void)
         nvs_err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(nvs_err);
+    /* PATCH_V18_GEO_NVS_READ_AT_BOOT: read on main_task DRAM stack */
+    s_geo_ok_idx_cached = geo_load_ok_idx_raw();
+    ESP_LOGI(TAG, "GEO: cached ok_idx from NVS = %d", s_geo_ok_idx_cached);
     check_heap("after nvs");
     log_heap("after nvs");
 
@@ -398,16 +546,16 @@ void app_main(void)
         } else {
             ESP_LOGW(TAG, "mDNS init failed: %s", esp_err_to_name(mdns_ret));
         }
-    geo_detect();
-    if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
-        ui_update_city(s_geo_city);
-        xSemaphoreGive(s_lvgl_mutex);
-    }
+    /* PATCH_V18_GEO_DEFER: geo_detect() runs in weather_task after just_conn.
+       Avoids ~5s block on boot when geo provider is unreachable. */
     }
     check_heap("after wifi");
     log_heap("after wifi");
     init_sntp();
     check_heap("after sntp");
+
+    /* PATCH_V18_OWM_KEY_EARLY: forecast overlay needs s_owm_key even if geo_detect fails */
+    ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
 
     xTaskCreateWithCaps(weather_task, "weather", 24576, NULL, 5, NULL, MALLOC_CAP_SPIRAM);
     xTaskCreate(clock_task, "clock", 4096, NULL, 3, NULL);

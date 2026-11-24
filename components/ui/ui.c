@@ -786,6 +786,10 @@ static void alert_poll_timer_cb(lv_timer_t *t) {
     (void)t;
     if (alert_client_consume_ui_dirty()) {
         ui_update_alert_icon();
+        /* PATCH_V18_ALERT_AUTOPOPUP: show overlay for any unread alert (severity >= 1) */
+        if (alert_client_has_unread()) {
+            ui_alerts_show();
+        }
     }
 }
 void ui_init(void)
@@ -815,7 +819,9 @@ void ui_init(void)
 /* --- public functions added by patch_C2 --- */
 void ui_update_city(const char *city)
 {
-    if (s_lbl_city && city) lv_label_set_text(s_lbl_city, city);
+        if (!s_lbl_city) return; /* PATCH_V18_CITY_FALLBACK */
+    if (!city || !city[0]) city = S_MOSCOW;
+    lv_label_set_text(s_lbl_city, city);
 }
 
 void ui_update_wifi_state(bool connected, int8_t rssi)

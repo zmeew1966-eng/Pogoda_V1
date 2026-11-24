@@ -1,0 +1,44 @@
+﻿**********************
+Начало записи сценария Windows PowerShell
+Время начала: 20261124220130
+Имя пользователя: DESKTOP-QR05LGT\zmeew
+Запуск от имени пользователя: DESKTOP-QR05LGT\zmeew
+Имя конфигурации: 
+Компьютер: DESKTOP-QR05LGT (Microsoft Windows NT 10.0.19045.0)
+Ведущее приложение: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoExit -ExecutionPolicy Bypass -NoProfile -Command & {. 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'}
+ИД процесса: 9636
+PSVersion: 5.1.19041.6456
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.19041.6456
+BuildVersion: 10.0.19041.6456
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+== 5j.1: ui.c auto-popup (regex) ==
+  matched at offset 32557, length 136
+  PATCHED
+
+== 5j.2: alert_client.c diagnostic (regex) ==
+  matched at offset 8289, length 26
+  PATCHED
+
+== Verify ==
+  [OK  ] ui.c: PATCH_V18_ALERT_AUTOPOPUP
+  [OK  ] ui.c: ui_alerts_show added
+  [OK  ] alert_client.c: PATCH_V18_ALERT_DIAG
+  [OK  ] alert_client.c: per-hit log
+  [OK  ] alert_client.c: mismatch warn
+
+[OK] Patch 5j complete. Next:
+    idf.py build flash monitor
+
+Expected after ~40s (or reboot):
+  ALERT:   hit: id=... event=^Snow^ area=^Moscow obl.^ sev=1
+  -> overlay opens automatically (auto-popup, sev >= 1)
+**********************
+Конец записи протокола Windows PowerShell
+Время окончания: 20261124220131
+**********************
