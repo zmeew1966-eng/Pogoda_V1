@@ -1,4 +1,4 @@
-﻿.\.gitattributes
+.\.gitattributes
 .\.gitignore
 .\archive_v16-report-2026-10-31.zip
 .\CMakeLists.txt
@@ -186,6 +186,7 @@
 .\deepseek_json_v15_20261026.json
 .\deepseek_json_v16_20261026.json
 .\deepseek_json_v17_20261031.json
+.\deepseek_json_v18_20261125.json
 .\deepseek_json_v9_20261021_220547.json
 .\dependencies.lock
 .\diff_v16-report-2026-10-31_to_head.txt
