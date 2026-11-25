@@ -30,6 +30,8 @@ static void alert_nvs_task(void *arg);
 #define MAX_READ_IDS 10
 static char s_read_ids[MAX_READ_IDS][ALERT_ID_LEN];
 static int s_read_n = 0;
+/* v19.0: region filter (UTF-8 substring to match in areaDesc). Default = "Москв". */
+static char s_region_ru[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";  /* "Москв" */
 
 static char *s_atom_buf = NULL;
 static char *s_cap_buf = NULL;
@@ -57,6 +59,17 @@ static void save_nvs(void) {
     }
 }
 
+void alert_client_set_region(const char *region_ru) {
+    if (!region_ru || !region_ru[0]) return;
+    if (!s_mtx) return;
+    if (xSemaphoreTake(s_mtx, portMAX_DELAY) == pdTRUE) {
+        strncpy(s_region_ru, region_ru, sizeof(s_region_ru) - 1);
+        s_region_ru[sizeof(s_region_ru) - 1] = 0;
+        xSemaphoreGive(s_mtx);
+    }
+    s_ui_dirty = true;
+    ESP_LOGI(TAG, "region set to '%s'", s_region_ru);
+}
 static bool is_read(const char *id) {
     for (int i = 0; i < s_read_n; i++) {
         if (strcmp(s_read_ids[i], id) == 0) return true;
@@ -199,7 +212,7 @@ static const char *mem_find(const char *hay, size_t hlen, const char *needle) {
     return NULL;
 }
 
-static bool entry_is_moscow(const char *entry) {
+static bool entry_matches_region(const char *entry) {
     const char *open = strstr(entry, "<summary");
     if (!open) return false;
     const char *gt = strchr(open, '>');
@@ -209,11 +222,12 @@ static bool entry_is_moscow(const char *entry) {
     if (!close) return false;
     size_t len = (size_t)(close - body);
 
-    /* "Московская" = D0 9C D0 BE D1 81 D0 BA D0 BE D0 B2 D1 81 D0 BA D0 B0 D1 8F
-       "Москва"     = D0 9C D0 BE D1 81 D0 BA D0 B2 D0 B0 */
-    static const char MSK1[] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA\xD0\xB0\xD1\x8F";
-    static const char MSK2[] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2\xD0\xB0";
-    return mem_find(body, len, MSK1) != NULL || mem_find(body, len, MSK2) != NULL;
+    bool res = false;
+    if (xSemaphoreTake(s_mtx, portMAX_DELAY) == pdTRUE) {
+        res = mem_find(body, len, s_region_ru) != NULL;
+        xSemaphoreGive(s_mtx);
+    }
+    return res;
 }
 static void poll_once(void) {
     if (!http_get(URL_ATOM, s_atom_buf, ATOM_BUF_SIZE)) {
@@ -237,7 +251,7 @@ static void poll_once(void) {
             vTaskDelay(pdMS_TO_TICKS(1));
         }
 
-        if (entry_is_moscow(entry)) { /* PATCH_V18_ALERT_REGION_USE */
+        if (entry_matches_region(entry)) { /* PATCH_V18_ALERT_REGION_USE */
             /* PATCH_V18_ALERT_LINK: related link is BEFORE summary in atom.xml,
                so search from entry start (not summary). */
             char *link = strstr(entry, "rel=\"related\"");

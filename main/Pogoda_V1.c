@@ -33,9 +33,12 @@ typedef struct {
 
 static net_state_t s_net = {0};
 
+#include "alert_client.h"  /* v19.0: region-aware alerts */
+
 /* PATCH_V18_GEO_CHAIN: multi-provider geo fallback (ipwho.is -> ipapi.co -> ipinfo.io -> ip-api.com) */
 static bool geo_parse_json(const char *json, double *lat, double *lon,
-                           char *city, size_t city_size)
+                         char *city, size_t city_size,
+                         char *region, size_t region_size)  /* v19.0 */
 {
     cJSON *r = cJSON_Parse(json);
     if (!r) return false;
@@ -79,6 +82,15 @@ static bool geo_parse_json(const char *json, double *lat, double *lon,
     }
 
     if (have) {
+        /* v19.0: region (ipwho.is/ipapi.co/ipinfo.io = "region"; ip-api.com = "regionName") */
+        if (region && region_size) {
+            cJSON *jreg = cJSON_GetObjectItem(r, "region");
+            if (!cJSON_IsString(jreg)) jreg = cJSON_GetObjectItem(r, "regionName");
+            if (cJSON_IsString(jreg)) {
+                strncpy(region, jreg->valuestring, region_size - 1);
+                region[region_size - 1] = 0;
+            }
+        }
         cJSON *jcit = cJSON_GetObjectItem(r, "city");
         if (cJSON_IsString(jcit)) {
             strncpy(city, jcit->valuestring, city_size - 1);
@@ -139,9 +151,97 @@ static const geo_provider_t s_geo_providers[] = {
     { "https://ipwho.is/",                                          8000, true  },
     { "https://ipapi.co/json/",                                     8000, true  },
     { "https://ipinfo.io/json",                                     8000, true  },
-    { "http://ip-api.com/json/?fields=status,city,lat,lon&lang=ru", 5000, false },
+    { "http://ip-api.com/json/?fields=status,city,lat,lon,regionName", 5000, false },
 };
 
+/* v19.0: English region name -> Russian substring for alert areaDesc matching.
+   Moscow/Moscow Oblast -> "Москв" (prefix of Москва + Московская). */
+static const char *en_region_to_ru(const char *en) {
+    if (!en || !en[0]) return "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";
+    char low[64]; size_t n = strlen(en); if (n >= sizeof(low)) n = sizeof(low) - 1;
+    for (size_t i = 0; i < n; i++) { char c = en[i]; low[i] = (c >= 'A' && c <= 'Z') ? (c + 32) : c; }
+    low[n] = 0;
+    if (strstr(low, "moscow") || strstr(low, "moskva"))            return "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";
+    if (strstr(low, "leningrad") || strstr(low, "petersburg"))     return "\xD0\x9B\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xBD\xD0\xB3\xD1\x80\xD0\xB0\xD0\xB4";
+    if (strstr(low, "novosibirsk"))      return "\xD0\x9D\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x81\xD0\xB8\xD0\xB1\xD0\xB8\xD1\x80\xD1\x81\xD0\xBA";
+    if (strstr(low, "sverdlovsk") || strstr(low, "yekaterinburg")) return "\xD0\xA1\xD0\xB2\xD0\xB5\xD1\x80\xD0\xB4\xD0\xBB\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "tatarstan") || strstr(low, "kazan"))         return "\xD0\xA2\xD0\xB0\xD1\x82\xD0\xB0\xD1\x80\xD1\x81\xD1\x82\xD0\xB0\xD0\xBD";
+    if (strstr(low, "krasnodar"))        return "\xD0\x9A\xD1\x80\xD0\xB0\xD1\x81\xD0\xBD\xD0\xBE\xD0\xB4\xD0\xB0\xD1\x80";
+    if (strstr(low, "rostov"))           return "\xD0\xA0\xD0\xBE\xD1\x81\xD1\x82\xD0\xBE\xD0\xB2";
+    if (strstr(low, "chelyabinsk"))      return "\xD0\xA7\xD0\xB5\xD0\xBB\xD1\x8F\xD0\xB1\xD0\xB8\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "nizhny") || strstr(low, "nijniy"))           return "\xD0\x9D\xD0\xB8\xD0\xB6\xD0\xB5\xD0\xB3\xD0\xBE\xD1\x80\xD0\xBE\xD0\xB4\xD1\x81\xD0\xBA";
+    if (strstr(low, "samara"))           return "\xD0\xA1\xD0\xB0\xD0\xBC\xD0\xB0\xD1\x80";
+    if (strstr(low, "bashkortostan") || strstr(low, "ufa"))       return "\xD0\x91\xD0\xB0\xD1\x88\xD0\xBA\xD0\xBE\xD1\x80\xD1\x82\xD0\xBE\xD1\x81\xD1\x82\xD0\xB0\xD0\xBD";
+    if (strstr(low, "krasnoyarsk"))      return "\xD0\x9A\xD1\x80\xD0\xB0\xD1\x81\xD0\xBD\xD0\xBE\xD1\x8F\xD1\x80\xD1\x81\xD0\xBA";
+    if (strstr(low, "perm"))             return "\xD0\x9F\xD0\xB5\xD1\x80\xD0\xBC";
+    if (strstr(low, "voronezh"))         return "\xD0\x92\xD0\xBE\xD1\x80\xD0\xBE\xD0\xBD\xD0\xB5\xD0\xB6\xD1\x81\xD0\xBA";
+    if (strstr(low, "volgograd"))        return "\xD0\x92\xD0\xBE\xD0\xBB\xD0\xB3\xD0\xBE\xD0\xB3\xD1\x80\xD0\xB0\xD0\xB4";
+    if (strstr(low, "saratov"))          return "\xD0\xA1\xD0\xB0\xD1\x80\xD0\xB0\xD1\x82\xD0\xBE\xD0\xB2";
+    if (strstr(low, "tyumen"))           return "\xD0\xA2\xD1\x8E\xD0\xBC\xD0\xB5\xD0\xBD";
+    if (strstr(low, "irkutsk"))          return "\xD0\x98\xD1\x80\xD0\xBA\xD1\x83\xD1\x82\xD1\x81\xD0\xBA";
+    if (strstr(low, "primorsky") || strstr(low, "vladivostok"))   return "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xBC\xD0\xBE\xD1\x80\xD1\x81\xD0\xBA";
+    if (strstr(low, "khabarovsk"))       return "\xD0\xA5\xD0\xB0\xD0\xB1\xD0\xB0\xD1\x80\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "kaliningrad"))      return "\xD0\x9A\xD0\xB0\xD0\xBB\xD0\xB8\xD0\xBD\xD0\xB8\xD0\xBD\xD0\xB3\xD1\x80\xD0\xB0\xD0\xB4";
+    if (strstr(low, "murmansk"))         return "\xD0\x9C\xD1\x83\xD1\x80\xD0\xBC\xD0\xB0\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "arkhangelsk"))      return "\xD0\x90\xD1\x80\xD1\x85\xD0\xB0\xD0\xBD\xD0\xB3\xD0\xB5\xD0\xBB\xD1\x8C\xD1\x81\xD0\xBA";
+    if (strstr(low, "belgorod"))         return "\xD0\x91\xD0\xB5\xD0\xBB\xD0\xB3\xD0\xBE\xD1\x80\xD0\xBE\xD0\xB4";
+    if (strstr(low, "bryansk"))          return "\xD0\x91\xD1\x80\xD1\x8F\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "vladimir"))         return "\xD0\x92\xD0\xBB\xD0\xB0\xD0\xB4\xD0\xB8\xD0\xBC\xD0\xB8\xD1\x80";
+    if (strstr(low, "kaluga"))           return "\xD0\x9A\xD0\xB0\xD0\xBB\xD1\x83\xD0\xB6\xD1\x81\xD0\xBA";
+    if (strstr(low, "tula"))             return "\xD0\xA2\xD1\x83\xD0\xBB\xD1\x8C\xD1\x81\xD0\xBA";
+    if (strstr(low, "ryazan"))           return "\xD0\xA0\xD1\x8F\xD0\xB7\xD0\xB0\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "tver"))             return "\xD0\xA2\xD0\xB2\xD0\xB5\xD1\x80\xD1\x81\xD0\xBA";
+    if (strstr(low, "yaroslavl"))        return "\xD0\xAF\xD1\x80\xD0\xBE\xD1\x81\xD0\xBB\xD0\xB0\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "smolensk"))         return "\xD0\xA1\xD0\xBC\xD0\xBE\xD0\xBB\xD0\xB5\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "oryol") || strstr(low, "orel"))              return "\xD0\x9E\xD1\x80\xD0\xBB\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "kursk"))            return "\xD0\x9A\xD1\x83\xD1\x80\xD1\x81\xD0\xBA";
+    if (strstr(low, "lipetsk"))          return "\xD0\x9B\xD0\xB8\xD0\xBF\xD0\xB5\xD1\x86\xD0\xBA";
+    if (strstr(low, "tambov"))           return "\xD0\xA2\xD0\xB0\xD0\xBC\xD0\xB1\xD0\xBE\xD0\xB2";
+    if (strstr(low, "penza"))            return "\xD0\x9F\xD0\xB5\xD0\xBD\xD0\xB7\xD0\xB5\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "ulyanovsk"))        return "\xD0\xA3\xD0\xBB\xD1\x8C\xD1\x8F\xD0\xBD\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "orenburg"))         return "\xD0\x9E\xD1\x80\xD0\xB5\xD0\xBD\xD0\xB1\xD1\x83\xD1\x80\xD0\xB3";
+    if (strstr(low, "astrakhan"))        return "\xD0\x90\xD1\x81\xD1\x82\xD1\x80\xD0\xB0\xD1\x85\xD0\xB0\xD0\xBD\xD1\x81\xD0\xBA";
+    if (strstr(low, "dagestan"))         return "\xD0\x94\xD0\xB0\xD0\xB3\xD0\xB5\xD1\x81\xD1\x82\xD0\xB0\xD0\xBD";
+    if (strstr(low, "chechnya") || strstr(low, "chechen"))        return "\xD0\xA7\xD0\xB5\xD1\x87\xD0\xB5\xD0\xBD";
+    if (strstr(low, "ingushetia"))       return "\xD0\x98\xD0\xBD\xD0\xB3\xD1\x83\xD1\x88\xD0\xB5\xD1\x82";
+    if (strstr(low, "ossetia") || strstr(low, "alania"))          return "\xD0\x9E\xD1\x81\xD0\xB5\xD1\x82\xD0\xB8\xD1\x8F";
+    if (strstr(low, "kabardino"))        return "\xD0\x9A\xD0\xB0\xD0\xB1\xD0\xB0\xD1\x80\xD0\xB4\xD0\xB8\xD0\xBD\xD0\xBE";
+    if (strstr(low, "karachay"))         return "\xD0\x9A\xD0\xB0\xD1\x80\xD0\xB0\xD1\x87\xD0\xB0\xD0\xB5\xD0\xB2\xD0\xBE";
+    if (strstr(low, "adygea"))           return "\xD0\x90\xD0\xB4\xD1\x8B\xD0\xB3\xD0\xB5\xD1\x8F";
+    if (strstr(low, "kalmykia"))         return "\xD0\x9A\xD0\xB0\xD0\xBB\xD0\xBC\xD1\x8B\xD0\xBA";
+    if (strstr(low, "karelia"))          return "\xD0\x9A\xD0\xB0\xD1\x80\xD0\xB5\xD0\xBB";
+    if (strstr(low, "komi"))             return "\xD0\x9A\xD0\xBE\xD0\xBC\xD0\xB8";
+    if (strstr(low, "mordovia"))         return "\xD0\x9C\xD0\xBE\xD1\x80\xD0\xB4\xD0\xBE\xD0\xB2\xD0\xB8";
+    if (strstr(low, "chuvashia"))        return "\xD0\xA7\xD1\x83\xD0\xB2\xD0\xB0\xD1\x88";
+    if (strstr(low, "mari el") || strstr(low, "mariy"))           return "\xD0\x9C\xD0\xB0\xD1\x80\xD0\xB8";
+    if (strstr(low, "udmurtia") || strstr(low, "izhevsk"))        return "\xD0\xA3\xD0\xB4\xD0\xBC\xD1\x83\xD1\x80\xD1\x82";
+    if (strstr(low, "kirov"))            return "\xD0\x9A\xD0\xB8\xD1\x80\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "pskov"))            return "\xD0\x9F\xD1\x81\xD0\xBA\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "novgorod"))         return "\xD0\x9D\xD0\xBE\xD0\xB2\xD0\xB3\xD0\xBE\xD1\x80\xD0\xBE\xD0\xB4\xD1\x81\xD0\xBA";
+    if (strstr(low, "vologda"))          return "\xD0\x92\xD0\xBE\xD0\xBB\xD0\xBE\xD0\xB3\xD0\xBE\xD0\xB4\xD1\x81\xD0\xBA";
+    if (strstr(low, "kostroma"))         return "\xD0\x9A\xD0\xBE\xD1\x81\xD1\x82\xD1\x80\xD0\xBE\xD0\xBC\xD1\x81\xD0\xBA";
+    if (strstr(low, "ivanovo"))          return "\xD0\x98\xD0\xB2\xD0\xB0\xD0\xBD\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "kemerovo") || strstr(low, "kuzbass"))        return "\xD0\x9A\xD0\xB5\xD0\xBC\xD0\xB5\xD1\x80\xD0\xBE\xD0\xB2\xD1\x81\xD0\xBA";
+    if (strstr(low, "tomsk"))            return "\xD0\xA2\xD0\xBE\xD0\xBC\xD1\x81\xD0\xBA";
+    if (strstr(low, "omsk"))             return "\xD0\x9E\xD0\xBC\xD1\x81\xD0\xBA";
+    if (strstr(low, "altai"))            return "\xD0\x90\xD0\xBB\xD1\x82\xD0\xB0\xD0\xB9";
+    if (strstr(low, "sakhalin"))         return "\xD0\xA1\xD0\xB0\xD1\x85\xD0\xB0\xD0\xBB\xD0\xB8\xD0\xBD";
+    if (strstr(low, "amur"))             return "\xD0\x90\xD0\xBC\xD1\x83\xD1\x80\xD1\x81\xD0\xBA";
+    if (strstr(low, "magadan"))          return "\xD0\x9C\xD0\xB0\xD0\xB3\xD0\xB0\xD0\xB4\xD0\xB0\xD0\xBD";
+    if (strstr(low, "kamchatka"))        return "\xD0\x9A\xD0\xB0\xD0\xBC\xD1\x87\xD0\xB0\xD1\x82\xD0\xBA";
+    if (strstr(low, "sakha") || strstr(low, "yakutia"))           return "\xD0\xA1\xD0\xB0\xD1\x85\xD0\xB0";
+    if (strstr(low, "buryatia"))         return "\xD0\x91\xD1\x83\xD1\x80\xD1\x8F\xD1\x82";
+    if (strstr(low, "zabaykalsky") || strstr(low, "chita"))       return "\xD0\x97\xD0\xB0\xD0\xB1\xD0\xB0\xD0\xB9\xD0\xBA\xD0\xB0\xD0\xBB\xD1\x8C\xD1\x81\xD0\xBA";
+    if (strstr(low, "tuva"))             return "\xD0\xA2\xD1\x8B\xD0\xB2\xD0\xB0";
+    if (strstr(low, "khakassia"))        return "\xD0\xA5\xD0\xB0\xD0\xBA\xD0\xB0\xD1\x81";
+    if (strstr(low, "chukotka"))         return "\xD0\xA7\xD1\x83\xD0\xBA\xD0\xBE\xD1\x82\xD1\x81\xD0\xBA";
+    if (strstr(low, "jewish"))           return "\xD0\x95\xD0\xB2\xD1\x80\xD0\xB5\xD0\xB9\xD1\x81\xD0\xBA";
+    if (strstr(low, "nenets"))           return "\xD0\x9D\xD0\xB5\xD0\xBD\xD0\xB5\xD1\x86";
+    if (strstr(low, "yamalo") || strstr(low, "yamal"))            return "\xD0\xAF\xD0\xBC\xD0\xB0\xD0\xBB\xD0\xBE-\xD0\x9D\xD0\xB5\xD0\xBD\xD0\xB5\xD1\x86";
+    if (strstr(low, "khanty") || strstr(low, "mansi"))            return "\xD0\xA5\xD0\xB0\xD0\xBD\xD1\x82\xD1\x8B-\xD0\x9C\xD0\xB0\xD0\xBD\xD1\x81\xD0\xB8\xD0\xB9\xD1\x81\xD0\xBA";
+    if (strstr(low, "kurgan"))           return "\xD0\x9A\xD1\x83\xD1\x80\xD0\xB3\xD0\xB0\xD0\xBD";
+    return "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";
+}
 static esp_err_t geo_detect(void)
 {
     const int n_prov = (int)(sizeof(s_geo_providers) / sizeof(s_geo_providers[0]));
@@ -184,7 +284,8 @@ static esp_err_t geo_detect(void)
 
         double lat = 0.0, lon = 0.0;
         char city[64] = {0};
-        if (!geo_parse_json(buf, &lat, &lon, city, sizeof(city))) {
+          char region[64] = {0};   /* v19.0 */
+        if (!geo_parse_json(buf, &lat, &lon, city, sizeof(city), region, sizeof(region))) {
             ESP_LOGW("GEO", "  #%d parse failed", i);
             continue;
         }
@@ -199,8 +300,11 @@ static esp_err_t geo_detect(void)
             strncpy(s_geo_city, city, sizeof(s_geo_city) - 1);
             s_geo_city[sizeof(s_geo_city) - 1] = 0;
         }
-        ESP_LOGI("GEO", "GEO OK #%d: city='%s' lat=%.4f lon=%.4f",
-                 i, s_geo_city, s_geo_lat, s_geo_lon);
+        /* v19.0: set alert region */
+          const char *region_ru = en_region_to_ru(region);
+          alert_client_set_region(region_ru);
+          ESP_LOGI("GEO", "GEO OK #%d: city='%s' region='%s'->ru='%s' lat=%.4f lon=%.4f",
+                   i, s_geo_city, region, region_ru, s_geo_lat, s_geo_lon);
         ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
         /* PATCH_V18_GEO_CACHE: remember provider for next boot */
         if (i != start) {
@@ -228,7 +332,6 @@ static esp_err_t geo_detect(void)
 #include "display.h"
 #include "touch.h"
 #include "ui.h"
-#include "alert_client.h"
 #include "wifi_manager.h"
 #include "owm_client.h"
 
