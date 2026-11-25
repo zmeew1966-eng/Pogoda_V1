@@ -111,7 +111,62 @@
       "stability":    "stack_hwm 26480 words, heap internal ~112KB after wifi, no assert/panic across power cycles"
     }
   },
-  "next_steps": [
+    "v18.7_alert_icon_final": {
+    "status": "FIXED & VERIFIED. Yellow circle with '!' visible, clickable, left of sun, layout stable.",
+    "layers_of_failure": [
+      { "layer": "LVGL 9.2.2 layout",
+        "bug": "FLOATING/IGNORE_LAYOUT child in SIZE_CONTENT parent does not flush (no flush_cb for ext_draw outside bbox)",
+        "fix": "parent=top (grid, fixed 460x30) + OVERFLOW_VISIBLE; align_to in alert_poll_timer_cb (after layout)" },
+      { "layer": "Font Awesome 6 Free .otf",
+        "bug": "U+F071 (triangle-exclamation) missing (Pro-only); ICON_WARNING='\\xEF\\x81\\xB1' renders empty",
+        "fix": "ASCII '!' + montserrat_20 (visually equivalent to FA circle-exclamation, no Pro needed)" },
+      { "layer": "regenerate_fonts_nocompress.ps1",
+        "bug": "$faSymbols with f071 for Free .otf -> lv_font_conv generates full ASCII-range (U+0030..U+007F), fa_solid_*.c loses FA glyphs -> all icons render as boxes",
+        "fix": "fa_solid_*.c restored from archive_v16-report-2026-10-31.zip (5 files, 77-188 KB); script renamed to .disabled" },
+      { "layer": "cleanup regex",
+        "bug": "cleanup script removed entire ui_update_alert_icon body via regex (n==0, col, bg_opa, radius, label '!')",
+        "fix": "whole function restored inline; verify with Select-String on 6 key markers" }
+    ],
+    "code_changes": {
+      "ui.c": [
+        "s_alert_icon: parent=top, size=26x26, IGNORE_LAYOUT, set_pos(0,0) placeholder",
+        "globals s_top_center, s_sun_btn (for align_to)",
+        "alert_poll_timer_cb: lv_obj_align_to(s_alert_icon, s_top_center, LV_ALIGN_OUT_LEFT_MID, -4, 0) each tick",
+        "alert_click_cb: ESP_LOGI(\"UI\", \"alert_click_cb fired\")"
+      ],
+      "ui_alerts.c": [
+        "ui_update_alert_icon restored: snapshot n==0 -> HIDDEN; else bg_opa=COVER + radius=CIRCLE + label '!' + montserrat_20 + text_color(black)",
+        "ALERTICON_FORCE_REDRAW: invalidate(parent) + invalidate(self)",
+        "cleanup: ALERT_ICON_DIAG, read_id loop removed"
+      ],
+      "alert_client.c": [
+        "cleanup: for(...) ESP_LOGI('  read_id[%d]') removed (10 lines/boot)"
+      ],
+      "fonts": [
+        "fa_solid_*.c restored from archive_v16-report-2026-10-31.zip",
+        "f185 (sun) / f1eb (wifi) / f0c2 (cloud) -> FOUND",
+        "f071 (triangle) -> MISSING (Pro-only)"
+      ]
+    },
+    "verified_on_device": {
+      "compile_time": "last build after ui_alerts.c restore",
+      "icon_visible": true,
+      "icon_coords": "align_to yields x=center_left-30, y=13; flush arrives",
+      "layout_stable": "date '26 nov' does NOT overlap Radio; sun/wifi/cloud no boxes",
+      "tap": "alert_click_cb fired -> ui_alerts_show()",
+      "log_clean": "no ALERT_ICON_DIAG, no DIAG icon/center/sun, no read_id[...]",
+      "log_keep": "NVS load: read_n=N, hit: id=..., Poll: entries=... -> active=..., alert_click_cb fired, alert: showing overlay (when unread)"
+    },
+    "known_limitations": [
+      "NVS alerts/read_ids contains 20261122..0275296..0275302 -> is_read=1 -> auto-popup does not fire (by design, only for unread)",
+      "fa_solid_28 in v16 archive contains f071 (full range); triangle rendering requires Pro .otf or f06a"
+    ],
+    "cleanup_options_for_v19": [
+      "(A) reserved space: s_alert_icon always flex-child 26px, opa=TRANSP when n==0, right=133, rb padding 8/10 - stable center width",
+      "(B) remove s_title_lbl (unused variable warning)",
+      "(C) remove .bak_* files"
+    ]
+  },"next_steps": [
     "PRIMARY (v19): Region-aware alert filtering. Options: (A) ipinfo.io 'region' field (en) + ru mapping; (B) CAP <area><areaDesc>; (C) <circle>/<polygon> coords; (D) manual picker in NVS. Recommended: D + A hybrid.",
     "ESP-NOW sensor hub (5x ESP32-C3 temp sensors) - see v17 report, unchanged priority",
     "Web UI: Wi-Fi config + brightness control",
