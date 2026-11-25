@@ -203,7 +203,7 @@ void ui_alerts_hide(void) {
 
 void ui_update_alert_icon(void) {
     if (!s_alert_icon) return;
-    
+
     int n = alert_client_get_snapshot(s_cache, 1);
     if (n == 0) {
         lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_HIDDEN);
@@ -214,13 +214,28 @@ void ui_update_alert_icon(void) {
 
     uint8_t sev = alert_client_max_severity();
     uint32_t col = sev >= 3 ? 0xEF4444 : (sev == 2 ? 0xFB923C : 0xFACC15);
+
+    /* v18.7: жёлтый круг с ASCII '!' (FA6 Free без f071) */
     lv_obj_set_style_bg_color(s_alert_icon, lv_color_hex(col), 0);
-    
-    bool unread = alert_client_has_unread();
+    lv_obj_set_style_bg_opa(s_alert_icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_alert_icon, LV_RADIUS_CIRCLE, 0);
+    {
+        lv_obj_t *_l = lv_obj_get_child(s_alert_icon, 0);
+        if (_l) {
+            lv_label_set_text(_l, "!");
+            lv_obj_set_style_text_font(_l, &montserrat_20, 0);
+            lv_obj_set_style_text_color(_l, lv_color_hex(0x000000), 0);
+            lv_obj_center(_l);
+        }
+    }
+
     lv_obj_remove_flag(s_alert_icon, LV_OBJ_FLAG_HIDDEN);
+    /* ALERTICON_FORCE_REDRAW: invalidate parent + self, иначе LVGL думает, пиксели не изменились */
+    if (lv_obj_get_parent(s_alert_icon)) lv_obj_invalidate(lv_obj_get_parent(s_alert_icon));
+    lv_obj_invalidate(s_alert_icon);
 
     if (s_alert_blink_timer) {
-        if (unread) {
+        if (alert_client_has_unread()) {
             lv_timer_resume(s_alert_blink_timer);
         } else {
             lv_timer_pause(s_alert_blink_timer);

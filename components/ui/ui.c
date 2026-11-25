@@ -90,6 +90,8 @@ static lv_obj_t *s_uv_circle = NULL;
 static lv_obj_t *s_uv_dot = NULL;
 static lv_obj_t *s_alert_banner = NULL;
 lv_obj_t *s_alert_icon = NULL;
+static lv_obj_t *s_top_center = NULL;
+static lv_obj_t *s_sun_btn = NULL;
 static lv_obj_t *s_alert_icon_lbl = NULL;
 lv_timer_t *s_alert_blink_timer = NULL;
 static bool s_alert_blink_state = false;
@@ -125,6 +127,7 @@ static void alert_blink_cb(lv_timer_t *t) {
 }
 static void alert_click_cb(lv_event_t *e) {
     (void)e;
+    ESP_LOGI("UI", "alert_click_cb fired");
     ui_alerts_show();
 }
 static void kp_click_cb(lv_event_t *e)
@@ -262,6 +265,8 @@ static void build_main_screen(lv_obj_t *scr)
     lv_obj_set_style_border_width(top, 0, 0);
     lv_obj_set_style_pad_all(top, 0, 0);
     lv_obj_remove_flag(top, LV_OBJ_FLAG_SCROLLABLE);
+    /* PATCH_V19_TOP_OVERFLOW: don't clip the alert icon if it sticks out. */
+    lv_obj_add_flag(top, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     static int32_t top_col_dsc[] = { LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
     static int32_t top_row_dsc[] = { LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST };
     lv_obj_set_grid_dsc_array(top, top_col_dsc, top_row_dsc);
@@ -273,31 +278,38 @@ static void build_main_screen(lv_obj_t *scr)
 
     /* --- Center: time | date --- */
     lv_obj_t *center = make_transparent(top);
+    /* PATCH_V19_CENTER_OVERFLOW: allow alert icon to stick out to the left
+     * without being clipped by the LV_SIZE_CONTENT bounding box. */
+    lv_obj_add_flag(center, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_set_flex_flow(center, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(center, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_gap(center, 6, 0);
-        /* Alert Icon — цветной круг с жирным "!" */
-    s_alert_icon = lv_obj_create(center);
+        /* ALERTICON_REPARENT_TO_TOP: parent = top (не center), без FLOATING, с фикс. позицией.
+       LVGL 9.2 не флашит FLOATING-ребёнка, выезжающего за ext_draw parentа. */
+    /* v18.5: s_alert_icon — нормальный flex-ребёнок center, стоит ПЕРЕД sun.
+       Никаких IGNORE_LAYOUT/FLOATING/align_to — flex сам поставит слева от sun. */
+    /* v18.6: s_alert_icon — flex-ребёнок center с IGNORE_LAYOUT.
+       Не участвует в раскладке (не растягивает center → не сдвигает date/Radio).
+       set_pos(-30, 2) — на 30px левее center, в зазоре city|center. */
+    s_alert_icon = lv_obj_create(top);   /* v18.7: parent=top (grid с фикс размером) */
     lv_obj_set_size(s_alert_icon, 26, 26);
-    lv_obj_set_style_radius(s_alert_icon, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(s_alert_icon, lv_color_hex(0xFACC15), 0);
-    lv_obj_set_style_bg_opa(s_alert_icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(s_alert_icon, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_alert_icon, 0, 0);
     lv_obj_set_style_shadow_width(s_alert_icon, 0, 0);
+    lv_obj_set_style_pad_all(s_alert_icon, 0, 0);
     lv_obj_remove_flag(s_alert_icon, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_alert_icon, alert_click_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_pad_right(s_alert_icon, 6, 0);
-
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_pos(s_alert_icon, 0, 0);   /* v18.7: перезапишется align_to в таймере */   /* 30px левее center, 2px вниз */
     s_alert_icon_lbl = lv_label_create(s_alert_icon);
-    lv_label_set_text(s_alert_icon_lbl, "!");
-    lv_obj_set_style_text_font(s_alert_icon_lbl, &montserrat_32, 0);
-    lv_obj_set_style_text_color(s_alert_icon_lbl, lv_color_white(), 0);
-    lv_obj_align(s_alert_icon_lbl, LV_ALIGN_CENTER, -5, 0);
-
+    lv_label_set_text(s_alert_icon_lbl, ICON_WARNING);
+    lv_obj_set_style_text_font(s_alert_icon_lbl, &fa_solid_28, 0);
+    lv_obj_set_style_text_color(s_alert_icon_lbl, lv_color_hex(0xFACC15), 0);
+    lv_obj_center(s_alert_icon_lbl);
     /* Sun icon for brightness control */
     lv_obj_t *sun_btn = lv_obj_create(center);
     lv_obj_set_size(sun_btn, 24, 24);
@@ -312,12 +324,14 @@ static void build_main_screen(lv_obj_t *scr)
     lv_obj_set_style_text_font(sun_icon, &fa_solid_16, 0);
     lv_obj_set_style_text_color(sun_icon, lv_color_white(), 0);
     lv_obj_center(sun_icon);
+    s_sun_btn = sun_btn;
     lv_obj_add_event_cb(sun_btn, bright_click_cb, LV_EVENT_CLICKED, NULL);
 s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
     make_label(center, "|", &montserrat_14, lv_color_hex(0x88AACC));
     s_lbl_date = make_label(center, "12 " S_OKT, &montserrat_14,
                                      lv_color_hex(0xDCE8F5));
     lv_obj_set_grid_cell(center,   LV_GRID_ALIGN_CENTER, 1, 1, LV_GRID_ALIGN_CENTER, 0, 1);
+    s_top_center = center;
 
     /* --- Right: Radio + WiFi --- */
     lv_obj_t *right = make_transparent(top);
@@ -784,10 +798,14 @@ static void build_alert_banner(void) {
 }
 static void alert_poll_timer_cb(lv_timer_t *t) {
     (void)t;
+    /* v18.7: align_to в таймере (после layout) — слева от center, вплотную к sun */
+    if (s_alert_icon && s_top_center) {
+        lv_obj_align_to(s_alert_icon, s_top_center, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+    }
     if (alert_client_consume_ui_dirty()) {
         ui_update_alert_icon();
-        /* PATCH_V18_ALERT_AUTOPOPUP: show overlay for any unread alert (severity >= 1) */
         if (alert_client_has_unread()) {
+            ESP_LOGI("UI", "alert: showing overlay (unread detected)");
             ui_alerts_show();
         }
     }

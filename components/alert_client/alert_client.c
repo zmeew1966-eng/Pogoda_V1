@@ -45,6 +45,7 @@ static void load_nvs(void) {
         if (s_read_n > MAX_READ_IDS) s_read_n = MAX_READ_IDS;
         nvs_close(h);
     }
+    ESP_LOGI(TAG, "NVS load: read_n=%d", s_read_n);
 }
 
 static void save_nvs(void) {
@@ -264,8 +265,8 @@ static void poll_once(void) {
                             if (a.id[0] && a.expires > now) {
                                 a.is_read = is_read(a.id);
                                 /* PATCH_V18_ALERT_DIAG: diagnostic per hit */
-                                ESP_LOGI(TAG, "  hit: id=%s event=^%s^ area=^%s^ sev=%d",
-                                         a.id, a.event, a.area, a.severity);
+                                ESP_LOGI(TAG, "  hit: id=%s event=^%s^ area=^%s^ sev=%d is_read=%d",
+                                     a.id, a.event, a.area, a.severity, a.is_read);
                                 if (!strstr(a.area, "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA")) {
                                     ESP_LOGW(TAG, "    WARN: region mismatch in area");
                                 }
