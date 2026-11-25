@@ -21,17 +21,19 @@ static alert_t s_active[ALERT_MAX_ACTIVE];
 static int s_active_n = 0;
 static SemaphoreHandle_t s_mtx = NULL;
 static volatile bool s_ui_dirty = false;
+
+static TaskHandle_t s_alert_task = NULL;
 static TaskHandle_t s_nvs_task = NULL;
 static volatile bool s_nvs_dirty = false;
 
-/* Forward declaration: alert_nvs_task определяется ниже alert_client_init */
+/* Forward declaration: alert_nvs_task Р С•Р С—РЎР‚Р ВµР Т‘Р ВµР В»РЎРЏР ВµРЎвЂљРЎРѓРЎРЏ Р Р…Р С‘Р В¶Р Вµ alert_client_init */
 static void alert_nvs_task(void *arg);
 
 #define MAX_READ_IDS 10
 static char s_read_ids[MAX_READ_IDS][ALERT_ID_LEN];
 static int s_read_n = 0;
-/* v19.0: region filter (UTF-8 substring to match in areaDesc). Default = "Москв". */
-static char s_region_ru[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";  /* "Москв" */
+/* v19.0: region filter (UTF-8 substring to match in areaDesc). Default = "Р СљР С•РЎРѓР С”Р Р†". */
+static char s_region_ru[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";  /* "Р СљР С•РЎРѓР С”Р Р†" */
 
 static char *s_atom_buf = NULL;
 static char *s_cap_buf = NULL;
@@ -67,9 +69,9 @@ void alert_client_set_region(const char *region_ru) {
         s_region_ru[sizeof(s_region_ru) - 1] = 0;
         xSemaphoreGive(s_mtx);
     }
-    s_ui_dirty = true;
-    ESP_LOGI(TAG, "region set to '%s'", s_region_ru);
+    s_ui_dirty = true; /* region set */
 }
+    
 static bool is_read(const char *id) {
     for (int i = 0; i < s_read_n; i++) {
         if (strcmp(s_read_ids[i], id) == 0) return true;
@@ -77,8 +79,8 @@ static bool is_read(const char *id) {
     return false;
 }
 
-/* Только в память. Запись в NVS — отдельной задачей (DRAM stack),
- * т.к. вызов из LVGL (PSRAM stack) → spi_flash assert */
+/* Р СћР С•Р В»РЎРЉР С”Р С• Р Р† Р С—Р В°Р СРЎРЏРЎвЂљРЎРЉ. Р вЂ”Р В°Р С—Р С‘РЎРѓРЎРЉ Р Р† NVS РІР‚вЂќ Р С•РЎвЂљР Т‘Р ВµР В»РЎРЉР Р…Р С•Р в„– Р В·Р В°Р Т‘Р В°РЎвЂЎР ВµР в„– (DRAM stack),
+ * РЎвЂљ.Р С”. Р Р†РЎвЂ№Р В·Р С•Р Р† Р С‘Р В· LVGL (PSRAM stack) РІвЂ вЂ™ spi_flash assert */
 static void add_read_mem(const char *id) {
     if (is_read(id)) return;
     if (s_read_n < MAX_READ_IDS) {
@@ -89,7 +91,7 @@ static void add_read_mem(const char *id) {
     }
 }
 
-/* Простейший парсер: достает текст между <tag> и </tag> */
+/* Р СџРЎР‚Р С•РЎРѓРЎвЂљР ВµР в„–РЎв‚¬Р С‘Р в„– Р С—Р В°РЎР‚РЎРѓР ВµРЎР‚: Р Т‘Р С•РЎРѓРЎвЂљР В°Р ВµРЎвЂљ РЎвЂљР ВµР С”РЎРѓРЎвЂљ Р СР ВµР В¶Р Т‘РЎС“ <tag> Р С‘ </tag> */
 static bool extract_tag(const char *buf, const char *tag, char *out, size_t out_sz) {
     char open[64], close[64];
     snprintf(open, sizeof(open), "<%s>", tag);
@@ -106,7 +108,7 @@ static bool extract_tag(const char *buf, const char *tag, char *out, size_t out_
     return true;
 }
 
-/* Декодирует базовые XML-сущности */
+/* Р вЂќР ВµР С”Р С•Р Т‘Р С‘РЎР‚РЎС“Р ВµРЎвЂљ Р В±Р В°Р В·Р С•Р Р†РЎвЂ№Р Вµ XML-РЎРѓРЎС“РЎвЂ°Р Р…Р С•РЎРѓРЎвЂљР С‘ */
 static void xml_unescape(char *s) {
     char *src = s, *dst = s;
     while (*src) {
@@ -124,7 +126,7 @@ static time_t parse_iso_time(const char *s) {
     struct tm tm = {0};
     int off_h = 0, off_m = 0;
     char sign = '+';
-    /* Пробуем с offset: +HH:MM или -HH:MM */
+    /* Р СџРЎР‚Р С•Р В±РЎС“Р ВµР С РЎРѓ offset: +HH:MM Р С‘Р В»Р С‘ -HH:MM */
     int n = sscanf(s, "%d-%d-%dT%d:%d:%d%c%d:%d",
                    &tm.tm_year, &tm.tm_mon, &tm.tm_mday,
                    &tm.tm_hour, &tm.tm_min, &tm.tm_sec,
@@ -137,7 +139,7 @@ static time_t parse_iso_time(const char *s) {
         if (sign == '-') off = -off;
         t -= off;
     }
-    /* n == 6 (нет offset или Z) — считаем UTC */
+    /* n == 6 (Р Р…Р ВµРЎвЂљ offset Р С‘Р В»Р С‘ Z) РІР‚вЂќ РЎРѓРЎвЂЎР С‘РЎвЂљР В°Р ВµР С UTC */
     return t;
 }
 
@@ -187,7 +189,7 @@ static void parse_cap(const char *url, alert_t *out) {
     if (extract_tag(s_cap_buf, "effective", tmp, sizeof(tmp))) out->effective = parse_iso_time(tmp);
     if (extract_tag(s_cap_buf, "expires", tmp, sizeof(tmp))) out->expires = parse_iso_time(tmp);
 
-    // ID из URL: "20261026064241-0268081"
+    // ID Р С‘Р В· URL: "20261026064241-0268081"
     const char *fname = strrchr(url, '/');
     if (fname) {
         fname++;
@@ -241,12 +243,12 @@ static void poll_once(void) {
     char *entry = strstr(s_atom_buf, "<entry>");
 
     while (entry && found < ALERT_MAX_ACTIVE) {
-        /* Ищем следующий <entry> ПОСЛЕ текущего, иначе бесконечный цикл */
+        /* Р ВРЎвЂ°Р ВµР С РЎРѓР В»Р ВµР Т‘РЎС“РЎР‹РЎвЂ°Р С‘Р в„– <entry> Р СџР С›Р РЋР вЂєР вЂў РЎвЂљР ВµР С”РЎС“РЎвЂ°Р ВµР С–Р С•, Р С‘Р Р…Р В°РЎвЂЎР Вµ Р В±Р ВµРЎРѓР С”Р С•Р Р…Р ВµРЎвЂЎР Р…РЎвЂ№Р в„– РЎвЂ Р С‘Р С”Р В» */
         char *next = strstr(entry + 7, "<entry>");
         char *summary = strstr(entry, "<summary");
         if (!summary || (next && summary > next)) { entry = next; continue; }
 
-        /* Раз в 10 итераций отдаём CPU, чтобы IDLE0 и WDT не страдали */
+        /* Р В Р В°Р В· Р Р† 10 Р С‘РЎвЂљР ВµРЎР‚Р В°РЎвЂ Р С‘Р в„– Р С•РЎвЂљР Т‘Р В°РЎвЂР С CPU, РЎвЂЎРЎвЂљР С•Р В±РЎвЂ№ IDLE0 Р С‘ WDT Р Р…Р Вµ РЎРѓРЎвЂљРЎР‚Р В°Р Т‘Р В°Р В»Р С‘ */
         if (++iter % 10 == 0) {
             vTaskDelay(pdMS_TO_TICKS(1));
         }
@@ -306,7 +308,7 @@ static void poll_once(void) {
     const char *diag_p = s_atom_buf;
     while ((diag_p = strstr(diag_p, "<entry>")) != NULL) { total_count++; diag_p += 7; }
 
-#if ALERT_INJECT_TEST
+#if 0 // ALERT_INJECT_TEST disabled
     static bool s_test_injected = false;
     if (!s_test_injected && found == 0) {
         alert_client_inject_test();
@@ -326,32 +328,35 @@ static void alert_task(void *arg) {
     ESP_LOGI(TAG, "SNTP synced, starting poll loop");
     while (1) {
         poll_once();
-        vTaskDelay(pdMS_TO_TICKS(20 * 60 * 1000));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20 * 60 * 1000));
     }
 }
 
+void alert_client_request_refresh(void) {
+    if (s_alert_task) xTaskNotifyGive(s_alert_task);
+}
 void alert_client_init(void) {
     s_mtx = xSemaphoreCreateMutex();
     load_nvs();
-    /* NVS-писатель: стек в DRAM (без MALLOC_CAP_SPIRAM) */
+    /* NVS-Р С—Р С‘РЎРѓР В°РЎвЂљР ВµР В»РЎРЉ: РЎРѓРЎвЂљР ВµР С” Р Р† DRAM (Р В±Р ВµР В· MALLOC_CAP_SPIRAM) */
     xTaskCreate(alert_nvs_task, "alert_nvs", 4096, NULL, 4, &s_nvs_task);
     s_atom_buf = heap_caps_malloc(ATOM_BUF_SIZE, MALLOC_CAP_SPIRAM);
     s_cap_buf = heap_caps_malloc(CAP_BUF_SIZE, MALLOC_CAP_SPIRAM);
-#if ALERT_INJECT_TEST
+#if 0 // ALERT_INJECT_TEST disabled
     alert_client_inject_test();
     s_ui_dirty = true;
 #endif
     if (s_atom_buf && s_cap_buf) {
-        xTaskCreate(alert_task, "alert_task", 8192, NULL, 5, NULL);
+        xTaskCreate(alert_task, "alert_task", 8192, NULL, 5, &s_alert_task);
     } else {
         ESP_LOGE(TAG, "PSRAM alloc failed");
     }
 }
 
 /* ============================================================
- * Отдельная задача для записи NVS.
- * Стек в DRAM (xTaskCreate без MALLOC_CAP_SPIRAM), иначе
- * spi_flash_disable_interrupts_caches_and_other_cpu() → assert.
+ * Р С›РЎвЂљР Т‘Р ВµР В»РЎРЉР Р…Р В°РЎРЏ Р В·Р В°Р Т‘Р В°РЎвЂЎР В° Р Т‘Р В»РЎРЏ Р В·Р В°Р С—Р С‘РЎРѓР С‘ NVS.
+ * Р РЋРЎвЂљР ВµР С” Р Р† DRAM (xTaskCreate Р В±Р ВµР В· MALLOC_CAP_SPIRAM), Р С‘Р Р…Р В°РЎвЂЎР Вµ
+ * spi_flash_disable_interrupts_caches_and_other_cpu() РІвЂ вЂ™ assert.
  * ============================================================ */
 static void alert_nvs_task(void *arg) {
     (void)arg;
@@ -372,14 +377,9 @@ void alert_client_inject_test(void) {
         alert_t *a = &s_active[s_active_n++];
         memset(a, 0, sizeof(*a));
         strncpy(a->id, "TEST-INJECT", ALERT_ID_LEN - 1);
-        strncpy(a->event, "СИЛЬНЫЙ ВЕТЕР (ТЕСТ)", ALERT_EVENT_LEN - 1);
-        strncpy(a->area, "Московская обл. (тест)", ALERT_AREA_LEN - 1);
-        strncpy(a->description,
-            "Это тестовое предупреждение для проверки интерфейса. "
-            "Реальных предупреждений по Москве сейчас нет. "
-            "Если вы видите эту карточку - popup, пагинация и кнопка "
-            "'Понятно, спасибо' работают корректно.",
-            ALERT_DESC_LEN - 1);
+        strncpy(a->event, "TEST EVENT", ALERT_EVENT_LEN - 1);
+        strncpy(a->area, "TEST AREA", ALERT_AREA_LEN - 1);
+        strncpy(a->description, "TEST DESCRIPTION", ALERT_DESC_LEN - 1);
         a->severity = 2;
         a->effective = time(NULL);
         a->expires = time(NULL) + 3600;
@@ -411,7 +411,7 @@ void alert_client_mark_all_read(void) {
         }
         xSemaphoreGive(s_mtx);
     }
-    /* NVS write в отдельной задаче (LVGL stack в PSRAM — нельзя) */
+    /* NVS write Р Р† Р С•РЎвЂљР Т‘Р ВµР В»РЎРЉР Р…Р С•Р в„– Р В·Р В°Р Т‘Р В°РЎвЂЎР Вµ (LVGL stack Р Р† PSRAM РІР‚вЂќ Р Р…Р ВµР В»РЎРЉР В·РЎРЏ) */
     s_nvs_dirty = true;
     s_ui_dirty = true;
     if (s_nvs_task) xTaskNotifyGive(s_nvs_task);

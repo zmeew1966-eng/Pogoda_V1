@@ -30,9 +30,12 @@ void     alert_client_mark_all_read(void);
 void     alert_client_inject_test(void);
 bool     alert_client_consume_ui_dirty(void);  /* For UI test only */
 bool     alert_client_has_unread(void);
-void     alert_client_set_region(const char *region_ru);  /* v19.0 */
+
+void     alert_client_request_refresh(void);   /* v19.2: wake alert_task now */
 uint8_t  alert_client_max_severity(void);
 
 #ifdef __cplusplus
 }
 #endif
+
+void alert_client_set_region(const char *region_ru);

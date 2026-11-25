@@ -1,3 +1,9 @@
+#include "city_list.h"
+#include "ui_city_picker.h"
+#include "ui.h"
+#include "alert_client.h"
+#include "city_list.h"
+#include "ui_city_picker.h"
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -20,6 +26,36 @@ static double s_geo_lat = 55.7522;
 static double s_geo_lon = 37.6156;
 static char   s_geo_city[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2\xD0\xB0"; /* PATCH_V18_DEFAULT_CITY: Moscow */
 static volatile bool s_geo_done = false;
+/* --- v19.2: manual city picker --- */
+static volatile bool s_geo_manual = false;
+static volatile bool s_owm_refresh_now = false;
+static int           s_current_city_idx = -1;
+
+static void on_city_selected(int idx, const char *name_ru,
+                             float lat, float lon,
+                             const char *alert_region_ru)
+{
+    if (!name_ru) return;
+    s_geo_lat = (double)lat;
+    s_geo_lon = (double)lon;
+    strncpy(s_geo_city, name_ru, sizeof(s_geo_city) - 1);
+    s_geo_city[sizeof(s_geo_city) - 1] = 0;
+    s_geo_manual = true;
+    s_geo_done = true;
+    s_current_city_idx = idx;
+
+    alert_client_set_region(alert_region_ru);
+    alert_client_request_refresh();
+
+    if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
+        ui_update_city(s_geo_city);
+        ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
+        xSemaphoreGive(s_lvgl_mutex);
+    }
+    s_owm_refresh_now = true;
+    ESP_LOGI("GEO", "manual city: idx=%d %s (%.4f,%.4f) region=%s",
+             idx, name_ru, lat, lon, alert_region_ru ? alert_region_ru : "?");
+}
 
 /* ---- card status dot automaton ---- */
 #define WIFI_OFFLINE_LONG_US  (30LL * 1000000LL)  /* 30 s */
@@ -33,7 +69,6 @@ typedef struct {
 
 static net_state_t s_net = {0};
 
-#include "alert_client.h"  /* v19.0: region-aware alerts */
 
 /* PATCH_V18_GEO_CHAIN: multi-provider geo fallback (ipwho.is -> ipapi.co -> ipinfo.io -> ip-api.com) */
 static bool geo_parse_json(const char *json, double *lat, double *lon,
@@ -155,7 +190,7 @@ static const geo_provider_t s_geo_providers[] = {
 };
 
 /* v19.0: English region name -> Russian substring for alert areaDesc matching.
-   Moscow/Moscow Oblast -> "Москв" (prefix of Москва + Московская). */
+   Moscow/Moscow Oblast -> "РњРѕСЃРєРІ" (prefix of РњРѕСЃРєРІР° + РњРѕСЃРєРѕРІСЃРєР°СЏ). */
 static const char *en_region_to_ru(const char *en) {
     if (!en || !en[0]) return "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";
     char low[64]; size_t n = strlen(en); if (n >= sizeof(low)) n = sizeof(low) - 1;
@@ -312,6 +347,13 @@ static esp_err_t geo_detect(void)
             geo_save_ok_idx(i);
         }
         s_geo_done = true;
+        {
+            int ci = city_find_by_name(s_geo_city);
+            if (ci >= 0) {
+                s_current_city_idx = ci;
+                ui_city_picker_set_current(ci);
+            }
+        }
         return ESP_OK;
     }
     ESP_LOGE("GEO", "all providers failed, keep fallback Moscow");
@@ -331,7 +373,6 @@ static esp_err_t geo_detect(void)
 #include "lvgl.h"
 #include "display.h"
 #include "touch.h"
-#include "ui.h"
 #include "wifi_manager.h"
 #include "owm_client.h"
 
@@ -391,8 +432,8 @@ static void weather_task(void *arg)
         int64_t now_us = esp_timer_get_time();
         bool    just_conn = conn && !last_conn;
         bool    stale = conn && (last_fetch_us == 0 || (now_us - last_fetch_us) >= 600LL * 1000000LL);
-        if (conn && (just_conn || stale)) {
-            if (!s_geo_done) geo_detect();
+        if (conn && (just_conn || stale || s_owm_refresh_now)) {
+            if (!s_geo_done && !s_geo_manual) geo_detect();
             if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
                 ui_update_wifi_state(true, wifi_manager_get_rssi());
                 if (s_geo_done) ui_update_city(s_geo_city);
@@ -420,9 +461,10 @@ static void weather_task(void *arg)
                 xSemaphoreGive(s_lvgl_mutex);
             }
             last_fetch_us = now_us;
+            s_owm_refresh_now = false;
         }
 
-        /* Space weather (Kp index) пїЅ refresh every hour, independent of OWM */
+        /* Space weather (Kp index) РїС—Р… refresh every hour, independent of OWM */
         static int64_t last_space_us = 0;
         bool space_stale = conn && (last_space_us == 0 ||
                                     (now_us - last_space_us) >= 3600LL * 1000000LL);
@@ -673,5 +715,7 @@ void app_main(void)
     }
 
     ESP_LOGI(TAG, "=== Setup complete ===");
+    ui_city_picker_set_callback(on_city_selected);
     alert_client_init();
 }
+
