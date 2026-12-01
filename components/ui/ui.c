@@ -1,4 +1,4 @@
-#include "ui.h"
+﻿#include "ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 static void wifi_btn_open_cb(lv_event_t *e);
@@ -266,7 +266,7 @@ static void build_main_screen(lv_obj_t *scr)
 
     /* ===== TOP BAR (explicit align, no flex between blocks) ===== */
     lv_obj_t *top = lv_obj_create(scr);
-    lv_obj_set_size(top, LV_PCT(100), 30);
+    lv_obj_set_size(top, LV_PCT(100), 45);
     lv_obj_set_style_bg_opa(top, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(top, 0, 0);
     lv_obj_set_style_pad_all(top, 0, 0);
@@ -279,6 +279,10 @@ static void build_main_screen(lv_obj_t *scr)
 
     /* --- Left: Moscow --- */
     lv_obj_t *lbl_city = make_label(top, S_MOSCOW, &montserrat_20, lv_color_white());
+    lv_label_set_long_mode(lbl_city, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(lbl_city, 160);
+    lv_obj_set_height(lbl_city, LV_SIZE_CONTENT);
+    lv_obj_set_style_translate_y(lbl_city, 0, 0); /* PATCH_J_OFFSET: lift city label up */
     s_lbl_city = lbl_city;  /* [patch_C2] */
     lv_obj_add_flag(lbl_city, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(lbl_city, 6);
@@ -302,23 +306,7 @@ static void build_main_screen(lv_obj_t *scr)
     /* v18.6: s_alert_icon вЂ” flex-СЂРµР±С‘РЅРѕРє center СЃ IGNORE_LAYOUT.
        РќРµ СѓС‡Р°СЃС‚РІСѓРµС‚ РІ СЂР°СЃРєР»Р°РґРєРµ (РЅРµ СЂР°СЃС‚СЏРіРёРІР°РµС‚ center в†’ РЅРµ СЃРґРІРёРіР°РµС‚ date/Radio).
        set_pos(-30, 2) вЂ” РЅР° 30px Р»РµРІРµРµ center, РІ Р·Р°Р·РѕСЂРµ city|center. */
-    s_alert_icon = lv_obj_create(top);   /* v18.7: parent=top (grid СЃ С„РёРєСЃ СЂР°Р·РјРµСЂРѕРј) */
-    lv_obj_set_size(s_alert_icon, 26, 26);
-    lv_obj_set_style_bg_opa(s_alert_icon, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_alert_icon, 0, 0);
-    lv_obj_set_style_shadow_width(s_alert_icon, 0, 0);
-    lv_obj_set_style_pad_all(s_alert_icon, 0, 0);
-    lv_obj_remove_flag(s_alert_icon, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_alert_icon, alert_click_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_IGNORE_LAYOUT);
-    lv_obj_set_pos(s_alert_icon, 0, 0);   /* v18.7: РїРµСЂРµР·Р°РїРёС€РµС‚СЃСЏ align_to РІ С‚Р°Р№РјРµСЂРµ */   /* 30px Р»РµРІРµРµ center, 2px РІРЅРёР· */
-    s_alert_icon_lbl = lv_label_create(s_alert_icon);
-    lv_label_set_text(s_alert_icon_lbl, ICON_WARNING);
-    lv_obj_set_style_text_font(s_alert_icon_lbl, &fa_solid_28, 0);
-    lv_obj_set_style_text_color(s_alert_icon_lbl, lv_color_hex(0xFACC15), 0);
-    lv_obj_center(s_alert_icon_lbl);
+    /* PATCH_N: s_alert_icon removed from top, moved to end of build_main_screen */
     /* Sun icon for brightness control */
     lv_obj_t *sun_btn = lv_obj_create(center);
     lv_obj_set_size(sun_btn, 24, 24);
@@ -403,7 +391,7 @@ s_lbl_time = make_label(center, "12:45", &montserrat_18, lv_color_white());
 
     /* ===== HERO ===== */
     lv_obj_t *hero = make_transparent(scr);
-    lv_obj_set_size(hero, LV_PCT(100), 108);
+    lv_obj_set_size(hero, LV_PCT(100), 93); /* PATCH_O: was 108, reduced to compensate top 30->45 */
     lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(hero, LV_FLEX_ALIGN_CENTER,
                                 LV_FLEX_ALIGN_CENTER,
@@ -583,8 +571,30 @@ s_lbl_temp = make_label(hero, "0\xC2\xB0",
                                           lv_color_hex(COL_NO_DATA));
     s_card_dot[UI_CARD_AQI] = make_hint_dot(aqi);
     enable_click_bubble_tree(aqi);
-}
 
+    /* PATCH_N_ALERT_ICON: Alert icon as child of scr, floating, positioned near weather icon */
+    s_alert_icon = lv_obj_create(scr);
+    lv_obj_set_size(s_alert_icon, 32, 32);
+    lv_obj_set_style_bg_color(s_alert_icon, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_bg_opa(s_alert_icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_alert_icon, 0, 0);
+    lv_obj_set_style_shadow_width(s_alert_icon, 0, 0);
+    lv_obj_set_style_radius(s_alert_icon, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_all(s_alert_icon, 0, 0);
+    lv_obj_remove_flag(s_alert_icon, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_add_flag(s_alert_icon, LV_OBJ_FLAG_FLOATING);
+    lv_obj_add_event_cb(s_alert_icon, alert_click_cb, LV_EVENT_CLICKED, NULL);
+
+    s_alert_icon_lbl = lv_label_create(s_alert_icon);
+    lv_label_set_text(s_alert_icon_lbl, "!");
+    lv_obj_set_style_text_font(s_alert_icon_lbl, &montserrat_20, 0);
+    lv_obj_set_style_text_color(s_alert_icon_lbl, lv_color_hex(0x000000), 0);
+    lv_obj_center(s_alert_icon_lbl);
+
+}
 /* ---------- OWM icon mapping ---------- */
 const char *ui_weather_icon_from_owm(const char *code)
 {
@@ -805,11 +815,12 @@ static void build_alert_banner(void) {
     lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
     lv_obj_center(lbl);
 }
+void ui_update_alert_icon_color(int severity);
 static void alert_poll_timer_cb(lv_timer_t *t) {
     (void)t;
     /* v18.7: align_to РІ С‚Р°Р№РјРµСЂРµ (РїРѕСЃР»Рµ layout) вЂ” СЃР»РµРІР° РѕС‚ center, РІРїР»РѕС‚РЅСѓСЋ Рє sun */
     if (s_alert_icon && s_top_center) {
-        lv_obj_align_to(s_alert_icon, s_top_center, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+        lv_obj_align_to(s_alert_icon, s_lbl_icon, LV_ALIGN_OUT_LEFT_MID, -27, 0); /* PATCH_K: alert icon at city top-right */
     }
     if (alert_client_consume_ui_dirty()) {
         ui_update_alert_icon();
@@ -818,6 +829,19 @@ static void alert_poll_timer_cb(lv_timer_t *t) {
             ui_alerts_show();
         }
     }
+}
+/* PATCH_L_DYNAMIC_COLOR: Change alert icon color based on severity */
+void ui_update_alert_icon_color(int severity) {
+    if (!s_alert_icon_lbl) return;
+    uint32_t col = 0xFACC15; /* Default Yellow */
+    switch (severity) {
+        case 4: col = 0xEF4444; break; /* Extreme - Red */
+        case 3: col = 0xF97316; break; /* Severe - Orange */
+        case 2: col = 0xFACC15; break; /* Moderate - Yellow */
+        case 1: col = 0x3B82F6; break; /* Minor - Blue */
+        default: col = 0xFACC15; break;
+    }
+    lv_obj_set_style_text_color(s_alert_icon_lbl, lv_color_hex(col), 0);
 }
 void ui_init(void)
 {
@@ -847,9 +871,22 @@ void ui_init(void)
 /* --- public functions added by patch_C2 --- */
 void ui_update_city(const char *city)
 {
-        if (!s_lbl_city) return; /* PATCH_V18_CITY_FALLBACK */
+    if (!s_lbl_city) return; /* PATCH_V18_CITY_FALLBACK */
     if (!city || !city[0]) city = S_MOSCOW;
-    lv_label_set_text(s_lbl_city, city);
+    
+    static char buf[128];
+    strncpy(buf, city, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    
+    /* PATCH_J_MULTILINE: split on first space if no newline already present */
+    if (!strchr(buf, '\n')) {
+        char *sp = strchr(buf, ' ');
+        if (sp && sp[1] != 0) {
+            *sp = '\n';
+        }
+    }
+    
+    lv_label_set_text(s_lbl_city, buf);
 }
 
 void ui_update_wifi_state(bool connected, int8_t rssi)

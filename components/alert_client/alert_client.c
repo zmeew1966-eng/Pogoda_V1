@@ -33,12 +33,12 @@ static void alert_nvs_task(void *arg);
 static char s_read_ids[MAX_READ_IDS][ALERT_ID_LEN];
 static int s_read_n = 0;
 /* v19.0: region filter (UTF-8 substring to match in areaDesc). Default = "Р СљР С•РЎРѓР С”Р Р†". */
-static char s_region_ru[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";  /* "Р СљР С•РЎРѓР С”Р Р†" */
+static char s_region_ru[64] = "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";  /* "Москв" */  /* "Р СљР С•РЎРѓР С”Р Р†" */
 
 static char *s_atom_buf = NULL;
 static char *s_cap_buf = NULL;
-#define ATOM_BUF_SIZE (64 * 1024)
-#define CAP_BUF_SIZE  (32 * 1024)
+#define ATOM_BUF_SIZE (512 * 1024)   /* PATCH_V20_ALERT_BUF_512K: was 64K, feed grew to ~245K */
+#define CAP_BUF_SIZE  (64 * 1024)    /* PATCH_V20_ALERT_BUF_512K: was 32K */
 
 static void load_nvs(void) {
     nvs_handle_t h;
@@ -317,13 +317,27 @@ static void poll_once(void) {
     }
 #endif
     s_ui_dirty = true; /* from poll */
-    ESP_LOGI(TAG, "Poll: entries=%d -> active=%d", total_count, found);
+    /* PATCH_V20_ALERT_DIAG: log region being matched */
+    {
+        char region_copy[64];
+        if (s_mtx && xSemaphoreTake(s_mtx, portMAX_DELAY) == pdTRUE) {
+            strncpy(region_copy, s_region_ru, sizeof(region_copy) - 1);
+            region_copy[sizeof(region_copy) - 1] = 0;
+            xSemaphoreGive(s_mtx);
+        } else {
+            strncpy(region_copy, s_region_ru, sizeof(region_copy) - 1);
+            region_copy[sizeof(region_copy) - 1] = 0;
+        }
+        ESP_LOGI(TAG, "Poll: entries=%d -> active=%d (region='%s')",
+                 total_count, found, region_copy);
+    }
 }
 
 static void alert_task(void *arg) {
     while (time(NULL) < 1735689600) {
         ESP_LOGI(TAG, "waiting for SNTP (time=%ld)", (long)time(NULL));
-        vTaskDelay(pdMS_TO_TICKS(30000));
+        /* PATCH_V20_ALERT_SNTP_WAIT: 2s slices so alert_client_request_refresh() is not delayed. */
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
     }
     ESP_LOGI(TAG, "SNTP synced, starting poll loop");
     while (1) {

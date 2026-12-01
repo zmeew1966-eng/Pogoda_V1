@@ -1,4 +1,4 @@
-#include "city_list.h"
+﻿#include "city_list.h"
 #include "ui_city_picker.h"
 #include "ui.h"
 #include "alert_client.h"
@@ -31,29 +31,100 @@ static volatile bool s_geo_manual = false;
 static volatile bool s_owm_refresh_now = false;
 static int           s_current_city_idx = -1;
 
+/* PATCH_V22_CITY_NVS: persist manually selected city across reboots. */
+#define CITY_NVS_NS "city"
+#define CITY_NVS_KEY "sel"
+typedef struct {
+    int32_t idx;
+    float   lat;
+    float   lon;
+    char    name[64];
+    char    region[64];
+} city_persist_t;
+
+/* NVS write must run on DRAM stack (nvs_commit disables SPI flash cache). */
+static void city_save_worker(void *arg)
+{
+    city_persist_t *p = (city_persist_t *)arg;
+    nvs_handle_t h;
+    if (nvs_open(CITY_NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, CITY_NVS_KEY, p, sizeof(*p));
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    free(p);
+    vTaskDelete(NULL);
+}
+
+static void city_save_async(const city_persist_t *p)
+{
+    city_persist_t *cp = (city_persist_t *)malloc(sizeof(*cp));
+    if (!cp) return;
+    *cp = *p;
+    xTaskCreate(city_save_worker, "city_nvs", 3072, cp, 3, NULL);
+}
+
+static bool city_load(city_persist_t *out)
+{
+    nvs_handle_t h;
+    size_t sz = sizeof(*out);
+    bool ok = false;
+    if (nvs_open(CITY_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, CITY_NVS_KEY, out, &sz) == ESP_OK && sz == sizeof(*out)) ok = true;
+        nvs_close(h);
+    }
+    return ok;
+}
+/* PATCH_V22_DEADLOCK_FIX: async UI update to avoid mutex deadlock */
+typedef struct {
+    char city[64];
+    double lat;
+    double lon;
+} city_update_async_t;
+static city_update_async_t s_async_update = {0};
+static void city_update_async_cb(void * arg) {
+    city_update_async_t *u = (city_update_async_t *)arg;
+    ui_update_city(u->city);
+    ui_set_coords(u->lat, u->lon, CONFIG_POGODA_OWM_API_KEY);
+}
 static void on_city_selected(int idx, const char *name_ru,
                              float lat, float lon,
                              const char *alert_region_ru)
 {
+    ESP_LOGI("CITY_PICK", "STEP 1: on_city_selected START (idx=%d)", idx);
     if (!name_ru) return;
     s_geo_lat = (double)lat;
     s_geo_lon = (double)lon;
-    strncpy(s_geo_city, name_ru, sizeof(s_geo_city) - 1);
+        const char *display_name = city_get_display_name(idx);
+    if (!display_name) display_name = name_ru; // fallback
+    strncpy(s_geo_city, display_name, sizeof(s_geo_city) - 1);
     s_geo_city[sizeof(s_geo_city) - 1] = 0;
     s_geo_manual = true;
     s_geo_done = true;
     s_current_city_idx = idx;
 
     alert_client_set_region(alert_region_ru);
+    ui_update_alert_icon_color(2); /* PATCH_L: default yellow */
     alert_client_request_refresh();
 
-    if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
-        ui_update_city(s_geo_city);
-        ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
-        xSemaphoreGive(s_lvgl_mutex);
-    }
+    /* PATCH_V22_DEADLOCK_FIX: use lv_async_call to avoid deadlock */
+    strncpy(s_async_update.city, s_geo_city, sizeof(s_async_update.city) - 1);
+    s_async_update.city[sizeof(s_async_update.city) - 1] = 0;
+    s_async_update.lat = s_geo_lat;
+    s_async_update.lon = s_geo_lon;
+    ESP_LOGI("CITY_PICK", "STEP 2: Calling lv_async_call...");
+    lv_async_call(city_update_async_cb, &s_async_update);
+    ESP_LOGI("CITY_PICK", "STEP 3: on_city_selected END.");
     s_owm_refresh_now = true;
-    ESP_LOGI("GEO", "manual city: idx=%d %s (%.4f,%.4f) region=%s",
+    {   /* PATCH_V22_CITY_NVS: save manual choice */
+        city_persist_t cp = {0};
+        cp.idx = idx;
+        cp.lat = lat;
+        cp.lon = lon;
+        if (name_ru) strncpy(cp.name, name_ru, sizeof(cp.name) - 1);
+        if (alert_region_ru) strncpy(cp.region, alert_region_ru, sizeof(cp.region) - 1);
+        city_save_async(&cp);
+    }    ESP_LOGI("GEO", "manual city: idx=%d %s (%.4f,%.4f) region=%s",
              idx, name_ru, lat, lon, alert_region_ru ? alert_region_ru : "?");
 }
 
@@ -190,7 +261,7 @@ static const geo_provider_t s_geo_providers[] = {
 };
 
 /* v19.0: English region name -> Russian substring for alert areaDesc matching.
-   Moscow/Moscow Oblast -> "РњРѕСЃРєРІ" (prefix of РњРѕСЃРєРІР° + РњРѕСЃРєРѕРІСЃРєР°СЏ). */
+   Moscow/Moscow Oblast -> "Р СљР С•РЎРѓР С”Р Р†" (prefix of Р СљР С•РЎРѓР С”Р Р†Р В° + Р СљР С•РЎРѓР С”Р С•Р Р†РЎРѓР С”Р В°РЎРЏ). */
 static const char *en_region_to_ru(const char *en) {
     if (!en || !en[0]) return "\xD0\x9C\xD0\xBE\xD1\x81\xD0\xBA\xD0\xB2";
     char low[64]; size_t n = strlen(en); if (n >= sizeof(low)) n = sizeof(low) - 1;
@@ -433,7 +504,13 @@ static void weather_task(void *arg)
         bool    just_conn = conn && !last_conn;
         bool    stale = conn && (last_fetch_us == 0 || (now_us - last_fetch_us) >= 600LL * 1000000LL);
         if (conn && (just_conn || stale || s_owm_refresh_now)) {
-            if (!s_geo_done && !s_geo_manual) geo_detect();
+            if (!s_geo_done && !s_geo_manual) {
+                if (geo_detect() == ESP_OK) {
+                    /* PATCH_V20_ALERT_REFRESH: new region detected -> poll alerts now,
+                       don't wait for the 20-minute timer. */
+                    alert_client_request_refresh();
+                }
+            }
             if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
                 ui_update_wifi_state(true, wifi_manager_get_rssi());
                 if (s_geo_done) ui_update_city(s_geo_city);
@@ -464,7 +541,7 @@ static void weather_task(void *arg)
             s_owm_refresh_now = false;
         }
 
-        /* Space weather (Kp index) РїС—Р… refresh every hour, independent of OWM */
+        /* Space weather (Kp index) Р С—РЎвЂ”Р вЂ¦ refresh every hour, independent of OWM */
         static int64_t last_space_us = 0;
         bool space_stale = conn && (last_space_us == 0 ||
                                     (now_us - last_space_us) >= 3600LL * 1000000LL);
@@ -657,6 +734,35 @@ void app_main(void)
     ui_init();
     check_heap("after ui_init");
     log_heap("after ui_init");
+    /* PATCH_V20_ALERT_INIT_EARLY: init alert module BEFORE weather_task.
+       weather_task -> geo_detect() -> alert_client_set_region() silently
+       drops the region when s_mtx == NULL, which happens if this runs late. */
+    ui_city_picker_set_callback(on_city_selected);
+    alert_client_init();
+    {   /* PATCH_V22_CITY_NVS: restore saved manual city on boot */
+        city_persist_t cp;
+        if (false && city_load(&cp)) /* PATCH_I_BOOT_IP_ALWAYS: geo_detect by IP on every power-on */ {
+            s_geo_lat = (double)cp.lat;
+            s_geo_lon = (double)cp.lon;
+            strncpy(s_geo_city, cp.name, sizeof(s_geo_city) - 1);
+            s_geo_city[sizeof(s_geo_city) - 1] = 0;
+            s_geo_manual = true;
+            s_geo_done = true;
+            s_current_city_idx = cp.idx;
+            if (cp.region[0]) {
+                alert_client_set_region(cp.region);
+                alert_client_request_refresh();
+            }
+            ui_set_coords(s_geo_lat, s_geo_lon, CONFIG_POGODA_OWM_API_KEY);
+            if (s_lvgl_mutex && xSemaphoreTake(s_lvgl_mutex, portMAX_DELAY) == pdTRUE) {
+                ui_update_city(s_geo_city);
+                xSemaphoreGive(s_lvgl_mutex);
+            }
+            ESP_LOGI(TAG, "city restored from NVS: idx=%d %s (%.4f,%.4f) region=%s",
+                     cp.idx, cp.name, cp.lat, cp.lon, cp.region);
+        }
+    }
+    ESP_LOGI(TAG, "alert_client_init() done early (PATCH_V20_ALERT_INIT_EARLY)");
 
     const esp_timer_create_args_t tick_args = {
         .callback = &lv_tick_cb,
@@ -715,7 +821,7 @@ void app_main(void)
     }
 
     ESP_LOGI(TAG, "=== Setup complete ===");
-    ui_city_picker_set_callback(on_city_selected);
-    alert_client_init();
+    /* PATCH_V22_CITYPICK_CB_DEDUP : callback already set after ui_init(), duplicate removed */
+    /* PATCH_V20_ALERT_INIT_EARLY_REMOVED_LATE: alert_client_init() already called above, right after ui_init(). Do not call it twice. */
 }
 
