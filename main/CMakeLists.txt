@@ -13,4 +13,5 @@ idf_component_register(
         web_server
         mdns
         space_weather
-)
+        sensor_receiver
+ sensor_manager)

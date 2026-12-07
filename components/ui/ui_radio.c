@@ -1,4 +1,4 @@
-#include "ui_radio.h"
+﻿#include "ui_radio.h"
 #include "station_store.h"
 #include "audio_player.h"
 #include "esp_log.h"
@@ -12,6 +12,45 @@
 #include "ui_icons.h"
 
 static const char *TAG = "RADIO";
+
+/* PATCH_SMOOTH_SLIDER_RADIO: smooth slider state + timer */
+static void s_vol_apply(int32_t v);
+static void s_vol_apply(int32_t v) {
+    audio_player_set_volume(v);
+}
+static int32_t s_vol_target = 0;
+static int32_t s_vol_current = 0;
+static lv_timer_t *s_vol_timer = NULL;
+
+static void s_vol_smooth_tick(lv_timer_t *tmr) {
+    int32_t diff = s_vol_target - s_vol_current;
+    if (diff == 0) {
+        lv_timer_pause(tmr);
+        return;
+    }
+    /* Коэффициент сглаживания: 0.18 — плавно, но отзывчиво */
+    int32_t step = (int32_t)(diff * 0.18f);
+    if (step == 0) step = (diff > 0) ? 1 : -1;
+    s_vol_current += step;
+    s_vol_apply(s_vol_current);
+}
+
+static void s_vol_start_smooth(int32_t val) {
+    s_vol_target = val;
+    if (!s_vol_timer) {
+        s_vol_timer = lv_timer_create(s_vol_smooth_tick, 16, NULL);
+        lv_timer_pause(s_vol_timer);
+    }
+    lv_timer_resume(s_vol_timer);
+}
+
+static void s_vol_stop_smooth(int32_t final_val) {
+    if (s_vol_timer) lv_timer_pause(s_vol_timer);
+    s_vol_current = final_val;
+    s_vol_target = final_val;
+    s_vol_apply(final_val);
+}
+
 
 #define RADIO_ROWS_PER_PAGE   5
 
@@ -421,7 +460,12 @@ static void stop_cb(lv_event_t *e)
     refresh_station_list();
 }
 
+/* PATCH_VOL_MAP_80: слайдер 0..100 -> реальная громкость 0..80 */
+static int32_t vol_map(int32_t slider_val) { return (slider_val * 80) / 100; }
+static int32_t vol_unmap(int32_t real_vol) { return (real_vol * 100) / 80; }
+
 static void vol_slider_cb(lv_event_t *e)
+
 {
     lv_obj_t *sl = lv_event_get_target(e);
     int val = lv_slider_get_value(sl);
@@ -429,13 +473,14 @@ static void vol_slider_cb(lv_event_t *e)
         char buf[8]; snprintf(buf, sizeof(buf), "%d%%", val);
         lv_label_set_text(s_lbl_vol_val, buf);
     }
-    audio_player_set_volume(val);
+s_vol_start_smooth(vol_map((int32_t)val));
 }
 
 static void vol_slider_release_cb(lv_event_t *e)
 {
-    (void)e;
-    audio_player_save_volume();
+(void)e;
+s_vol_stop_smooth(vol_map((int32_t)lv_slider_get_value(s_vol_slider)));
+audio_player_save_volume();
 }
 
 /* ============================================================
@@ -662,8 +707,13 @@ void ui_radio_init(void)
     lv_slider_set_range(s_vol_slider, 0, 100);
     int saved_vol = audio_player_get_volume();
     if (saved_vol < 0)   saved_vol = 0;
-    if (saved_vol > 100) saved_vol = 100;
-    lv_slider_set_value(s_vol_slider, saved_vol, LV_ANIM_OFF);
+if (saved_vol > 80)  saved_vol = 80;
+audio_player_set_volume(saved_vol);  /* PATCH_VOL_MAP_80: кап реальной громкости */
+int slider_pos = vol_unmap(saved_vol);   /* PATCH_VOL_MAP_80: 0..100 для отображения */
+if (slider_pos > 100) slider_pos = 100;
+lv_slider_set_value(s_vol_slider, slider_pos, LV_ANIM_OFF);
+    s_vol_current = saved_vol;
+    s_vol_target = saved_vol;
     lv_obj_set_style_bg_color(s_vol_slider, lv_color_hex(0x7C3AED), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s_vol_slider, lv_color_white(), LV_PART_KNOB);
     lv_obj_add_event_cb(s_vol_slider, vol_slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -672,7 +722,7 @@ void ui_radio_init(void)
     s_lbl_vol_val = lv_label_create(vol_row);
     lv_obj_set_style_text_font(s_lbl_vol_val, &jetbrains_mono_14, 0);
     lv_obj_set_style_text_color(s_lbl_vol_val, lv_color_hex(0xCCCCCC), 0);
-    char vbuf[8]; snprintf(vbuf, sizeof(vbuf), "%d%%", saved_vol);
+    char vbuf[8]; snprintf(vbuf, sizeof(vbuf), "%d%%", slider_pos);
     lv_label_set_text(s_lbl_vol_val, vbuf);
 
     /* STOP button moved into pp_stop_row above (circular with white square) */

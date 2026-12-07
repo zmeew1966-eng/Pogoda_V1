@@ -1,4 +1,4 @@
-#include "ui_aqi.h"
+﻿#include "ui_aqi.h"
 #include "esp_log.h"
 extern const lv_font_t montserrat_12;
 extern const lv_font_t montserrat_14;
@@ -68,44 +68,50 @@ static lv_obj_t *s_p_names[6];
 static lv_obj_t *s_segs[6];
 
 static uint32_t get_pollutant_color(int idx, int val) {
-    /* Пороги OpenWeatherMap (µg/m³) — синхронизированы с их API */
+    /* Пороги EU CAQI (µg/m³) — 6 уровней включая "Опасно" */
     switch (idx) {
-        case 0: /* PM2.5: Good<10, Fair<20, Mod<25, Poor<50, VeryPoor<75 */
-            if (val < 10) return 0x22c55e;
-            if (val < 20) return 0xfacc15;
-            if (val < 25) return 0xfb923c;
-            if (val < 50) return 0xef4444;
-            return 0xa855f7;
-        case 1: /* PM10: Good<20, Fair<40, Mod<50, Poor<100, VeryPoor<150 */
-            if (val < 20) return 0x22c55e;
-            if (val < 40) return 0xfacc15;
-            if (val < 50) return 0xfb923c;
-            if (val < 100) return 0xef4444;
-            return 0xa855f7;
-        case 2: /* NO2: Good<40, Fair<70, Mod<150, Poor<200, VeryPoor<400 */
-            if (val < 40) return 0x22c55e;
-            if (val < 70) return 0xfacc15;
-            if (val < 150) return 0xfb923c;
-            if (val < 200) return 0xef4444;
-            return 0xa855f7;
-        case 3: /* O3: Good<60, Fair<100, Mod<140, Poor<180, VeryPoor<240 */
-            if (val < 60) return 0x22c55e;
-            if (val < 100) return 0xfacc15;
-            if (val < 140) return 0xfb923c;
-            if (val < 180) return 0xef4444;
-            return 0xa855f7;
-        case 4: /* SO2: Good<20, Fair<80, Mod<250, Poor<350, VeryPoor<500 */
-            if (val < 20) return 0x22c55e;
-            if (val < 80) return 0xfacc15;
-            if (val < 250) return 0xfb923c;
-            if (val < 350) return 0xef4444;
-            return 0xa855f7;
-        case 5: /* CO: Good<4000, Fair<10000, Mod<17000, Poor<34000, VeryPoor<50000 */
-            if (val < 4000) return 0x22c55e;
-            if (val < 10000) return 0xfacc15;
-            if (val < 17000) return 0xfb923c;
-            if (val < 34000) return 0xef4444;
-            return 0xa855f7;
+    case 0: /* PM2.5: Good<10, Fair<20, Mod<25, Poor<50, VeryPoor<75, Hazardous>=75 */
+        if (val < 10) return 0x22c55e;
+        if (val < 20) return 0xfacc15;
+        if (val < 25) return 0xfb923c;
+        if (val < 50) return 0xef4444;
+        if (val < 75) return 0xa855f7;
+        return 0x7f1d1d;
+    case 1: /* PM10: Good<20, Fair<40, Mod<50, Poor<100, VeryPoor<150, Hazardous>=150 */
+        if (val < 20) return 0x22c55e;
+        if (val < 40) return 0xfacc15;
+        if (val < 50) return 0xfb923c;
+        if (val < 100) return 0xef4444;
+        if (val < 150) return 0xa855f7;
+        return 0x7f1d1d;
+    case 2: /* NO2: Good<40, Fair<70, Mod<150, Poor<200, VeryPoor<200, Hazardous>=200 */
+        if (val < 40) return 0x22c55e;
+        if (val < 70) return 0xfacc15;
+        if (val < 150) return 0xfb923c;
+        if (val < 200) return 0xef4444;
+        if (val < 200) return 0xa855f7;
+        return 0x7f1d1d;
+    case 3: /* O3: Good<50, Fair<100, Mod<130, Poor<240, VeryPoor<240, Hazardous>=240 */
+        if (val < 50) return 0x22c55e;
+        if (val < 100) return 0xfacc15;
+        if (val < 130) return 0xfb923c;
+        if (val < 240) return 0xef4444;
+        if (val < 240) return 0xa855f7;
+        return 0x7f1d1d;
+    case 4: /* SO2: Good<20, Fair<80, Mod<250, Poor<350, VeryPoor<350, Hazardous>=350 */
+        if (val < 20) return 0x22c55e;
+        if (val < 80) return 0xfacc15;
+        if (val < 250) return 0xfb923c;
+        if (val < 350) return 0xef4444;
+        if (val < 350) return 0xa855f7;
+        return 0x7f1d1d;
+    case 5: /* CO: Good<2500, Fair<5000, Mod<7500, Poor<10000, VeryPoor<10000, Hazardous>=10000 */
+        if (val < 2500) return 0x22c55e;
+        if (val < 5000) return 0xfacc15;
+        if (val < 7500) return 0xfb923c;
+        if (val < 10000) return 0xef4444;
+        if (val < 10000) return 0xa855f7;
+        return 0x7f1d1d;
     }
     return 0xffffff;
 }

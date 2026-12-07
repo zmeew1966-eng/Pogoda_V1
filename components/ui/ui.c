@@ -671,35 +671,19 @@ void ui_update_weather(const owm_weather_t *w)
 
 
     if (w && w->aqi > 0) {
-        uint32_t aqi_col = ui_aqi_get_color(w->aqi);
-        if (s_aqi_badge_main) {
-            lv_obj_set_style_bg_color(s_aqi_badge_main, lv_color_hex(aqi_col), 0);
-            lv_obj_set_style_shadow_color(s_aqi_badge_main, lv_color_hex(aqi_col), 0);
-            lv_color_t txt_col = (w->aqi > 150) ? lv_color_hex(0xffffff) : lv_color_hex(0x000000);
-            if (s_lbl_aqi_badge) lv_obj_set_style_text_color(s_lbl_aqi_badge, txt_col, 0);
-        }
-        if (s_lbl_aqi_status) {
-            lv_obj_set_style_text_color(s_lbl_aqi_status, lv_color_hex(aqi_col), 0);
-        }
+    uint32_t aqi_col = ui_aqi_get_color(w->aqi);
+    if (s_aqi_badge_main) {
+        lv_obj_set_style_bg_color(s_aqi_badge_main, lv_color_hex(aqi_col), 0);
+        lv_obj_set_style_shadow_color(s_aqi_badge_main, lv_color_hex(aqi_col), 0);
+        lv_color_t txt_col = (w->aqi > 150) ? lv_color_hex(0xffffff) : lv_color_hex(0x000000);
+        if (s_lbl_aqi_badge) lv_obj_set_style_text_color(s_lbl_aqi_badge, txt_col, 0);
     }
-
-    if (s_last_weather.aqi > 0) {
-        uint32_t col = ui_aqi_get_color(s_last_weather.aqi);
-        lv_color_t c = lv_color_hex(col);
-        
-        // РћР±РЅРѕРІР»СЏРµРј С†РІРµС‚ Р±РµР№РґР¶Р° AQI РЅР° РіР»Р°РІРЅРѕРј СЌРєСЂР°РЅРµ
-        // (РС‰РµРј РµРіРѕ С‡РµСЂРµР· СЂРѕРґРёС‚РµР»СЏ С‚РµРєСЃС‚Р°, РµСЃР»Рё РЅРµС‚ РїСЂСЏРјРѕР№ РїРµСЂРµРјРµРЅРЅРѕР№)
-                if (s_aqi_badge_main) {
-            lv_obj_set_style_bg_color(s_aqi_badge_main, c, 0);
-            lv_obj_set_style_shadow_color(s_aqi_badge_main, c, 0);
-            lv_color_t txt = (s_last_weather.aqi > 150) ? lv_color_hex(0xffffff) : lv_color_hex(0x000000);
-            lv_obj_set_style_text_color(s_aqi_badge_main, txt, 0);
-        }
+    if (s_lbl_aqi_status) {
+        lv_obj_set_style_text_color(s_lbl_aqi_status, lv_color_hex(aqi_col), 0);
     }
-    if (!w) return;
-    s_last_weather = *w; // РЎРѕС…СЂР°РЅСЏРµРј РґР»СЏ AQI
-    if (w) s_last_weather = *w;
-    if (!w) return;
+}
+if (!w) return;
+s_last_weather = *w;
     char buf[64];
 
     if (s_lbl_temp) {

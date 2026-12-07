@@ -1,4 +1,4 @@
-﻿idf_component_register(
+idf_component_register(
     SRCS "web_server.c"
     INCLUDE_DIRS "include"
     REQUIRES
@@ -8,4 +8,4 @@
         ui
         lvgl__lvgl
         audio_player
-)
+ sensor_manager sensor_receiver)

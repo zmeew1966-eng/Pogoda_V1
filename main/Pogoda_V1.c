@@ -1,4 +1,4 @@
-﻿#include "city_list.h"
+#include "city_list.h"
 #include "ui_city_picker.h"
 #include "ui.h"
 #include "alert_client.h"
@@ -16,7 +16,9 @@
 #include "esp_wifi.h"
 
 #include "esp_log.h"
+#include "sensor_receiver.h"
 #include "web_server.h"
+#include "sensor_manager.h"
 #include "nvs.h"  /* PATCH_V18_GEO_NVS_TOP */
 /* --- GEO: auto-detect city by public IP (multi-provider chain: ipwho.is -> ipapi.co -> ipinfo.io -> ip-api.com) --- */ /* PATCH_V18_GEO_COMMENT */
 /* forward decl: ui.h is included lower in this file (see geo_detect) */
@@ -434,7 +436,9 @@ static esp_err_t geo_detect(void)
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 #include "esp_log.h"
+#include "sensor_receiver.h"
 #include "web_server.h"
+#include "sensor_manager.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
@@ -713,6 +717,7 @@ void app_main(void)
         nvs_err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(nvs_err);
+    sensor_manager_init();
     /* PATCH_V18_GEO_NVS_READ_AT_BOOT: read on main_task DRAM stack */
     s_geo_ok_idx_cached = geo_load_ok_idx_raw();
     ESP_LOGI(TAG, "GEO: cached ok_idx from NVS = %d", s_geo_ok_idx_cached);
@@ -786,6 +791,7 @@ void app_main(void)
         ESP_LOGE(TAG, "WiFi init failed");
     } else {
         ESP_LOGI(TAG, "WiFi ready");
+        sensor_receiver_init();  // ESP-NOW после Wi-Fi
 
         /* ---- mDNS: pogoda.local ---- */
         esp_err_t mdns_ret = mdns_init();

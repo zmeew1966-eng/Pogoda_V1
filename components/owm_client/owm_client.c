@@ -1,4 +1,4 @@
-#include "owm_client.h"
+﻿#include "owm_client.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_crt_bundle.h"
@@ -7,8 +7,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <sys/time.h>
 #include <time.h>
-
 static const char *TAG = "OWM";
 #define HTTP_BUF 4096
 #define HTTP_BIG_BUF (24 * 1024)
@@ -32,28 +32,35 @@ static esp_err_t http_evt(esp_http_client_event_t *ev) {
 }
 
 static esp_err_t http_get(const char *url, char *out, size_t out_size) {
-    http_resp_t r = {0};
-    esp_http_client_config_t cfg = {
-        .url               = url,
-        .event_handler     = http_evt,
-        .user_data         = &r,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms        = 12000,
-    };
-    esp_http_client_handle_t h = esp_http_client_init(&cfg);
-    if (!h) return ESP_FAIL;
-
-    esp_err_t err = esp_http_client_perform(h);
-    int status = esp_http_client_get_status_code(h);
-    esp_http_client_cleanup(h);
-
-    if (err != ESP_OK) return err;
-    if (status != 200) return ESP_FAIL;
-    
-    int n = r.len < (HTTP_BUF - 1) ? r.len : (HTTP_BUF - 1);
-    memcpy(out, r.buf, n);
-    out[n] = 0;
-    return ESP_OK;
+struct timeval t0, t1;
+gettimeofday(&t0, NULL);
+http_resp_t r = {0};
+esp_http_client_config_t cfg = {
+.url               = url,
+.event_handler     = http_evt,
+.user_data         = &r,
+.crt_bundle_attach = esp_crt_bundle_attach,
+.timeout_ms        = 20000,
+};
+esp_http_client_handle_t h = esp_http_client_init(&cfg);
+if (!h) return ESP_FAIL;
+esp_err_t err = esp_http_client_perform(h);
+gettimeofday(&t1, NULL);
+int elapsed_ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000;
+int status = esp_http_client_get_status_code(h);
+esp_http_client_cleanup(h);
+if (err != ESP_OK) {
+    ESP_LOGW(TAG, "HTTP GET failed: url=%s, err=%s, elapsed=%dms", url, esp_err_to_name(err), elapsed_ms);
+    return err;
+}
+if (status != 200) {
+    ESP_LOGW(TAG, "HTTP GET bad status: url=%s, status=%d", url, status);
+    return ESP_FAIL;
+}
+int n = r.len < (HTTP_BUF - 1) ? r.len : (HTTP_BUF - 1);
+memcpy(out, r.buf, n);
+out[n] = 0;
+return ESP_OK;
 }
 
 /* --- Big HTTP client --- */
@@ -78,24 +85,37 @@ static esp_err_t http_evt_big(esp_http_client_event_t *ev) {
 }
 
 static esp_err_t http_get_big(const char *url, char *out, size_t out_size) {
-    http_big_t r = { .buf = out, .cap = out_size, .len = 0, .overflow = false };
-    esp_http_client_config_t cfg = {
-        .url               = url,
-        .event_handler     = http_evt_big,
-        .user_data         = &r,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms        = 15000,
-    };
-    esp_http_client_handle_t h = esp_http_client_init(&cfg);
-    if (!h) return ESP_FAIL;
-    esp_err_t err = esp_http_client_perform(h);
-    int status = esp_http_client_get_status_code(h);
-    esp_http_client_cleanup(h);
-    if (err != ESP_OK) return err;
-    if (status != 200) return ESP_FAIL;
-    if (r.overflow) return ESP_FAIL;
-    out[r.len] = 0;
-    return ESP_OK;
+struct timeval t0, t1;
+gettimeofday(&t0, NULL);
+http_big_t r = { .buf = out, .cap = out_size, .len = 0, .overflow = false };
+esp_http_client_config_t cfg = {
+.url               = url,
+.event_handler     = http_evt_big,
+.user_data         = &r,
+.crt_bundle_attach = esp_crt_bundle_attach,
+.timeout_ms        = 20000,
+};
+esp_http_client_handle_t h = esp_http_client_init(&cfg);
+if (!h) return ESP_FAIL;
+esp_err_t err = esp_http_client_perform(h);
+gettimeofday(&t1, NULL);
+int elapsed_ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000;
+int status = esp_http_client_get_status_code(h);
+esp_http_client_cleanup(h);
+if (err != ESP_OK) {
+    ESP_LOGW(TAG, "HTTP BIG GET failed: url=%s, err=%s, elapsed=%dms", url, esp_err_to_name(err), elapsed_ms);
+    return err;
+}
+if (status != 200) {
+    ESP_LOGW(TAG, "HTTP BIG GET bad status: url=%s, status=%d", url, status);
+    return ESP_FAIL;
+}
+if (r.overflow) {
+    ESP_LOGW(TAG, "HTTP BIG GET overflow: url=%s", url);
+    return ESP_FAIL;
+}
+out[r.len] = 0;
+return ESP_OK;
 }
 
 /* --- Helpers --- */
@@ -148,8 +168,9 @@ esp_err_t owm_client_fetch_by_coord(const char *api_key, double lat, double lon,
     char *body = heap_caps_malloc(HTTP_BUF, MALLOC_CAP_SPIRAM);
     if (!body) return ESP_ERR_NO_MEM;
 
-    if (http_get(url, body, HTTP_BUF) == ESP_OK) {
-        cJSON *root = cJSON_Parse(body);
+    esp_err_t aqi_err = http_get(url, body, HTTP_BUF);
+if (aqi_err == ESP_OK) {
+    cJSON *root = cJSON_Parse(body);
         if (root) {
             cJSON *main = cJSON_GetObjectItem(root, "main");
             if (main) {
@@ -206,19 +227,21 @@ esp_err_t owm_client_fetch_by_coord(const char *api_key, double lat, double lon,
 
     cJSON_Delete(root);
         }
-    }
-    free(body);
+    } else {
+    ESP_LOGW(TAG, "Air Pollution: HTTP failed: %s (errno=%d)", esp_err_to_name(aqi_err), errno);
+}
+free(body);
 
     /* Air Pollution */
     vTaskDelay(pdMS_TO_TICKS(500));
     snprintf(url, sizeof(url),
         "https://api.openweathermap.org/data/2.5/air_pollution?lat=%.4f&lon=%.4f&appid=%s",
         lat, lon, api_key);
-
-    body = heap_caps_malloc(HTTP_BUF, MALLOC_CAP_SPIRAM);
+body = heap_caps_malloc(HTTP_BUF, MALLOC_CAP_SPIRAM);
     if (body) {
-        if (http_get(url, body, HTTP_BUF) == ESP_OK) {
-            cJSON *root = cJSON_Parse(body);
+        esp_err_t aqi_err = http_get(url, body, HTTP_BUF);
+if (aqi_err == ESP_OK) {
+    cJSON *root = cJSON_Parse(body);
             if (root) {
                 cJSON *list = cJSON_GetObjectItem(root, "list");
                 if (cJSON_IsArray(list) && cJSON_GetArraySize(list) > 0) {
@@ -250,8 +273,10 @@ esp_err_t owm_client_fetch_by_coord(const char *api_key, double lat, double lon,
                 }
                 cJSON_Delete(root);
             }
-        }
-        free(body);
+        } else {
+    ESP_LOGW(TAG, "Air Pollution: HTTP failed: %s (errno=%d)", esp_err_to_name(aqi_err), errno);
+}
+free(body);
     }
     
     out->uvi = 0; 

@@ -1,0 +1,117 @@
+﻿{
+  "project": "Pogoda_V1",
+  "version": "v22.0-wip",
+  "date": "2026-11-30",
+  "status": "wip_manual_city_picker",
+  "summary": "Manual city picker: header typedef sync + callback type fix applied, build green. NVS persist (PATCH-C+D) NOT yet applied. Suspected hang after city selection - needs verification log.",
+  "applied_this_session": [
+    {
+      "marker": "PATCH_CITYPICK_V22_FIXTYPES",
+      "file": "components/ui/ui_city_picker.c",
+      "status": "APPLIED+VERIFIED (6/6 OK)",
+      "what": "s_cb uses ui_city_picker_cb_t; set_callback uses typedef; lv_obj_t *nl fixed",
+      "backup": "ui_city_picker.c.bak_v22_fixtypes_20261130_193935"
+    },
+    {
+      "marker": "PATCH_V22_HDR_SYNC",
+      "file": "components/ui/include/ui_city_picker.h",
+      "status": "APPLIED+VERIFIED (7/7 OK)",
+      "what": "Synced with root components/ui/ui_city_picker.h (which has typedef). INCLUDE_DIRS order made both headers equivalent.",
+      "backup": "include/ui_city_picker.h.bak_v22_hdrsync_20261130_194057"
+    }
+  ],
+  "pending_this_session": [
+    {
+      "marker": "PATCH_V22_CITYPICK_CB_DEDUP",
+      "file": "main/Pogoda_V1.c",
+      "status": "SCRIPT_READY_NOT_APPLIED",
+      "what": "Remove duplicate ui_city_picker_set_callback(on_city_selected) at end of app_main()"
+    },
+    {
+      "marker": "PATCH_V22_CITY_NVS",
+      "file": "main/Pogoda_V1.c",
+      "status": "SCRIPT_READY_NOT_APPLIED",
+      "what": "Persist manual city in NVS (ns='city', key='sel', blob city_persist_t{idx,lat,lon,name[64],region[64]}). Load on boot after alert_client_init(), before weather_task."
+    }
+  ],
+  "build_status": {
+    "last_build": "SUCCESS",
+    "log": "build_v22_patchA_B.log",
+    "binary_size": "0x2ea550 bytes, 27% free in 0x400000 app partition",
+    "env": "PYTHONUTF8=1 PYTHONIOENCODING=utf-8 chcp 65001"
+  },
+  "device_log_findings_20261130": {
+    "geo_detect": "OK #2 via ipinfo.io -> city='Korolev' region='Moscow Oblast'->ru='Москв'",
+    "cap_poll_1": "entries=300 -> active=1 (region='Москв') - Moscow warning id=20261129082637-0277406 is_read=1",
+    "cap_poll_2_after_manual_pick": "entries=300 -> active=0 (region='Нижегород')",
+    "conclusion": "Manual city picker DID change region (Москв -> Нижегород) and triggered refresh. But: no 'city restored from NVS' log, no 'manual city: idx=...' log -> PATCH-D NOT applied, only old on_city_selected ran. 'Hang' symptom needs further log with PATCH-C+D applied."
+  },
+  "suspected_hang_causes": [
+    "ui_city_picker_hide() may not hide overlay if lv_obj_add_flag(HIDDEN) called from wrong thread",
+    "on_city_selected runs ui_set_coords + alert_client_request_refresh() under s_lvgl_mutex; xTaskNotifyGive is non-blocking, ok",
+    "old on_city_selected has no city_save_async - not the cause",
+    "LVGL thread starvation: poll_once() may block s_mtx while alert_task fetches atom (256KB feed). ui_city_picker_hide uses LVGL API, needs mutex.",
+    "possible: alert_client_request_refresh -> alert_task wakeup -> poll_once() immediately -> s_mtx contention with UI thread rendering"
+  ],
+  "files_currently_touched": {
+    "components/ui/ui_city_picker.c": "patched (fixtypes)",
+    "components/ui/include/ui_city_picker.h": "patched (sync with root)",
+    "components/ui/ui_city_picker.h": "unchanged (root, has typedef)",
+    "components/ui/city_list.c": "unchanged this session (BUG: Самара vs Самар, СанктПетербург vs Ленинград)",
+    "components/ui/city_list.h": "unchanged",
+    "components/ui/ui.c": "unchanged this session",
+    "main/Pogoda_V1.c": "unchanged this session (PATCH-C+D pending)"
+  },
+  "known_bugs_open": [
+    {
+      "id": "REGION-SAMARA",
+      "file": "components/ui/city_list.c",
+      "what": "alert_region_ru='Самара' but en_region_to_ru returns 'Самар' (substring of 'Самарская область'). CAP match will fail.",
+      "fix": "change to 'Самар'"
+    },
+    {
+      "id": "REGION-SPB",
+      "file": "components/ui/city_list.c",
+      "what": "alert_region_ru='СанктПетербург' but en_region_to_ru returns 'Ленинград' for petersburg/leningrad.",
+      "fix": "change to 'Ленинград' (pending confirmation of actual CAP area string)"
+    },
+    {
+      "id": "ALPHABET-HARDCODED",
+      "file": "components/ui/ui_city_picker.c",
+      "what": "s_alphabet[] only covers Е,К,М,Н,О,С,Р,Ч. New cities on other letters won't appear.",
+      "fix": "build alphabet dynamically from city_list"
+    },
+    {
+      "id": "UI-CITY-NVS",
+      "file": "main/Pogoda_V1.c",
+      "what": "Manual city does not persist across reboot (PATCH-D pending).",
+      "fix": "apply PATCH-V22-CITY-NVS"
+    },
+    {
+      "id": "CITY-PICKER-HANG",
+      "file": "components/ui/ui_city_picker.c + main/Pogoda_V1.c",
+      "what": "User reports hang after manual city selection. Log shows region changed correctly, so pipeline works. Suspected UI thread stall or overlay not hidden.",
+      "diagnosis_needed": "Apply PATCH-C+D, add ESP_LOGI at each step of on_city_selected and ui_city_picker_hide(), reflash, capture log from moment of click to 5s after."
+    }
+  ],
+  "next_session_plan": [
+    "1. Apply PATCH-C+D (script prepared in previous chat, copy-paste, ~9 verify checks, backup)",
+    "2. idf.py build -> verify green",
+    "3. Flash -> click city -> capture log 5s -> identify hang point",
+    "4. Fix REGION-SAMARA and REGION-SPB in city_list.c",
+    "5. Dynamic alphabet from city_list (expand 10 -> 30-50 cities)",
+    "6. Verify persistence: reboot, check 'city restored from NVS' log, confirm region stays"
+  ],
+  "important_paths": {
+    "project_root": "C:\\Pogoda_V1",
+    "ui_component": "C:\\Pogoda_V1\\components\\ui",
+    "main": "C:\\Pogoda_V1\\main",
+    "alert_client": "C:\\Pogoda_V1\\components\\alert_client",
+    "build_env_powershell": "$env:PYTHONUTF8='1'; $env:PYTHONIOENCODING='utf-8'; $env:PYTHONLEGACYWINDOWSSTDIO='0'; chcp 65001 | Out-Null"
+  },
+  "idempotency_contract": {
+    "pattern": "idempotent PS script: Test-Path -> read -> check marker -> regex-replace -> count sanity -> backup -> write -> verify 6-10 checks",
+    "rule": "if any pattern does not match OR count mismatch -> rollback (restore $orig) + throw. Never silently skip.",
+    "rule2": "C code NEVER pasted into interactive PowerShell. Only via here-string in PS script or via VS Code."
+  }
+}
