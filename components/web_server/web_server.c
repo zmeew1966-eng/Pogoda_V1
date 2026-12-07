@@ -12,6 +12,15 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+// --- Предварительные объявления API датчиков ---
+static esp_err_t api_get_sensors_handler(httpd_req_t *req);
+static esp_err_t api_rename_sensor_handler(httpd_req_t *req);
+static esp_err_t api_delete_sensor_handler(httpd_req_t *req);
+static esp_err_t api_pairing_handler(httpd_req_t *req);
+static esp_err_t api_set_interval_handler(httpd_req_t *req);
+static esp_err_t api_delete_stale_handler(httpd_req_t *req);
+// -----------------------------------------------
+
 static const char *TAG = "WEB_SRV";
 static httpd_handle_t s_server = NULL;
 
@@ -28,7 +37,7 @@ static const char *HTML_PAGE = R"rawliteral(
 <style>
 * { box-sizing: border-box; }
 body { font-family: system-ui, -apple-system, sans-serif; background: #1a0e2e; color: #fff;
-padding: 20px; max-width: 760px; margin: 0 auto; line-height: 1.4; }
+padding: 20px; max-width: 900px; margin: 0 auto; line-height: 1.4; }
 header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #3B82F6; padding-bottom: 10px; margin-bottom: 20px; }
 h1 { color: #3B82F6; margin: 0; font-size: 24px; }
 .nav-btn { background: transparent; border: 1px solid #3B82F6; color: #3B82F6; padding: 8px 16px; border-radius: 20px; cursor: pointer; transition: all 0.2s; }
@@ -84,6 +93,8 @@ background: #7C3AED; color: #fff; margin-left: 8px; vertical-align: middle; }
 <button class="nav-btn active" onclick="switchTab('radio')">Радио</button>
 <button class="nav-btn" onclick="switchTab('sensors')">📡 Датчики</button>
 </header>
+
+<!-- RADIO TAB -->
 <div id="radio-tab">
 <h2>Добавить / изменить станцию</h2>
 <div class="form-group">
@@ -110,7 +121,10 @@ background: #7C3AED; color: #fff; margin-left: 8px; vertical-align: middle; }
 <button class="ghost" onclick="resetEq()">Сбросить EQ</button>
 </div>
 </div>
+
+<!-- SENSORS TAB -->
 <div id="sensors-tab" class="hidden">
+<div style="margin-bottom:10px;font-size:12px;color:#888;">Последнее обновление: <span id="last-update">--:--:--</span></div>
 <h2>📡 Управление датчиками</h2>
 <div style="margin-bottom: 15px;">
 <button onclick="togglePairing()" id="pair-btn" class="action-btn" style="background:#4CAF50;">🔄 Включить режим сопряжения</button>
@@ -126,19 +140,44 @@ background: #7C3AED; color: #fff; margin-left: 8px; vertical-align: middle; }
 <tbody id="sensor-tbody"><tr><td colspan="8" class="empty">Загрузка данных...</td></tr></tbody>
 </table>
 </div>
+
 <script>
+function showNotification(msg) {
+    let n = document.getElementById('notification');
+    if (!n) {
+        n = document.createElement('div');
+        n.id = 'notification';
+        n.style.cssText = 'position:fixed;top:20px;right:20px;background:#064E3B;color:#6EE7B7;padding:12px 20px;border-radius:8px;font-size:14px;z-index:9999;opacity:0;transition:opacity 0.3s;';
+        document.body.appendChild(n);
+    }
+    n.textContent = msg;
+    n.style.opacity = '1';
+    setTimeout(() => { n.style.opacity = '0'; }, 2000);
+}
 let currentTab = 'radio';
 let isPairing = false;
 let sensorInterval;
+
 function switchTab(tab) {
 currentTab = tab;
 document.getElementById('radio-tab').classList.toggle('hidden', tab !== 'radio');
 document.getElementById('sensors-tab').classList.toggle('hidden', tab !== 'sensors');
 document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
 event.target.classList.add('active');
-if (tab === 'sensors') { loadSensors(); if(!sensorInterval) sensorInterval = setInterval(function(){ var ae=document.activeElement; if(ae && ae.classList && ae.classList.contains('sensor-input')) return; loadSensors(); }, 10000); }
-else { clearInterval(sensorInterval); sensorInterval = null; }
+if (tab === 'sensors') { 
+    loadSensors(); 
+    if(!sensorInterval) sensorInterval = setInterval(function(){ 
+        var ae=document.activeElement; 
+        if(ae && ae.classList && ae.classList.contains('sensor-input')) return; 
+        loadSensors(); 
+    }, 10000); 
+} else { 
+    clearInterval(sensorInterval); 
+    sensorInterval = null; 
 }
+}
+
+/* --- Stations Logic --- */
 const statusEl = document.getElementById('status');
 const listEl = document.getElementById('stations-list');
 const countEl = document.getElementById('count');
@@ -147,25 +186,34 @@ const urlEl = document.getElementById('url');
 const submitBtn = document.getElementById('submit-btn');
 const cancelBtn = document.getElementById('cancel-btn');
 let editingId = -1; let selectedIdx = -1; let stationsCache = [];
+
 function showStatus(msg, isError) { statusEl.textContent = msg; statusEl.className = 'status ' + (isError ? 'error' : 'success'); setTimeout(() => { statusEl.className = 'status'; }, 3500); }
 function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
-async function loadStations() { try { const r = await fetch('/api/stations'); const data = await r.json(); stationsCache = data; countEl.textContent = data.length; listEl.innerHTML = data.map((st, idx) => '<li><div class="station-info"><div class="station-name">' + esc(st.name) + '</div><div class="station-url">' + esc(st.url) + '</div></div><div class="row-actions"><button class="edit" onclick="editStation(' + st.id + ')">✎</button><button class="danger" onclick="delStation(' + st.id + ')">✕</button></div></li>').join(''); } catch(e){} }
+async function loadStations() { try { const r = await fetch('/api/stations'); const data = await r.json(); stationsCache = data; countEl.textContent = data.length; listEl.innerHTML = data.map((st, idx) => `<li><div class="station-info"><div class="station-name">${esc(st.name)}</div><div class="station-url">${esc(st.url)}</div></div><div class="row-actions"><button class="edit" onclick="editStation(${st.id})">✎</button><button class="danger" onclick="delStation(${st.id})">✕</button></div></li>`).join(''); } catch(e){} }
 function editStation(id) { const st = stationsCache.find(s => s.id === id); if(!st) return; editingId = id; nameEl.value = st.name; urlEl.value = st.url; submitBtn.textContent = 'Сохранить'; cancelBtn.classList.remove('hidden'); }
 function cancelEdit() { editingId = -1; nameEl.value = ''; urlEl.value = ''; submitBtn.textContent = 'Добавить станцию'; cancelBtn.classList.add('hidden'); }
 async function submitForm() { const name = nameEl.value.trim(); const url = urlEl.value.trim(); if (!name || !url) return; const body = JSON.stringify(editingId >= 0 ? {id:editingId, name, url} : {name, url}); await fetch('/api/stations', { method: editingId >= 0 ? 'PUT' : 'POST', headers:{'Content-Type':'application/json'}, body }); cancelEdit(); loadStations(); }
 async function delStation(id) { if(!confirm('Удалить?')) return; await fetch('/api/stations?id='+id, {method:'DELETE'}); loadStations(); }
+
+/* --- Sensors Logic --- */
 function togglePairing() {
 const btn = document.getElementById('pair-btn');
 fetch('/api/sensors/pairing', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({enable:!isPairing}) }).then(r=>r.json()).then(d=>{
 if(d.status==='ok') { isPairing=!isPairing; btn.innerText = isPairing?"⏳ Сопряжение (60с)":"🔄 Включить режим сопряжения"; btn.style.background = isPairing?"#ff9800":"#4CAF50"; }
 });
 }
+
 function setInterval(id, interval) {
     fetch('/api/sensors/interval', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,interval:parseInt(interval)})}).then(r=>r.json()).then(d=>{
         if(d.status==='ok') alert('Интервал изменён на ' + interval + ' сек (применится при следующем сеансе)');
     });
 }
+
 function loadSensors() {
+let now = new Date();
+let timeStr = now.toLocaleTimeString('ru-RU');
+let lu = document.getElementById('last-update');
+if (lu) lu.textContent = timeStr;
 let threshold = parseInt(document.getElementById('stale-threshold').value) || 30;
 fetch('/api/sensors').then(r=>r.json()).then(data => {
 const tbody = document.getElementById('sensor-tbody');
@@ -176,21 +224,28 @@ let age_s = s.age_s || 0;
 let ageText = age_s < 60 ? Math.floor(age_s) + ' сек назад' : (age_s < 3600 ? Math.floor(age_s / 60) + ' мин назад' : (age_s < 86400 ? Math.floor(age_s / 3600) + ' ч назад' : Math.floor(age_s / 86400) + ' дн назад'));
 let threshold_s = threshold * 60;
 let rowColor = age_s < threshold_s * 0.5 ? '#1a3a1a' : (age_s < threshold_s ? '#3a3a1a' : '#3a1a1a');
-return '<tr style="background:' + rowColor + ';"><td>' + s.id + '</td><td><input class="sensor-input" value="' + s.name + '" id="n-' + s.id + '" onkeydown="if(event.key==\'Enter\'){rename(' + s.id + ');}"></td><td style="font-family:monospace;font-size:12px">' + s.mac + '<br><small style="color:#888;">' + ageText + '</small></td><td>' + s.temp.toFixed(1) + '</td><td>' + s.hum.toFixed(1) + '</td><td>' + s.press.toFixed(1) + '</td><td style="color:' + batColor + ';font-weight:bold">' + s.bat.toFixed(2) + 'V</td><td><select onchange="setInterval(' + s.id + ', this.value)" style="background:#141020;color:white;border:1px solid #3a2a5a;padding:4px;border-radius:4px;font-size:12px;"><option value="60" ' + (s.interval_s===60?'selected':'') + '>1 мин</option><option value="300" ' + (s.interval_s===300?'selected':'') + '>5 мин</option><option value="900" ' + (s.interval_s===900?'selected':'') + '>15 мин</option><option value="1800" ' + (s.interval_s===1800?'selected':'') + '>30 мин</option><option value="3600" ' + (s.interval_s===3600?'selected':'') + '>60 мин</option></select> <button class="edit" onclick="rename(' + s.id + ')">💾</button> <button class="danger" onclick="del(' + s.id + ')">🗑️</button></td></tr>';
+
+return `<tr style="background:${rowColor};"><td>${s.id}</td><td><input class="sensor-input" value="${s.name}" id="n-${s.id}" onkeydown="if(event.key=='Enter'){rename(${s.id});}"></td><td style="font-family:monospace;font-size:12px">${s.mac}<br><small style="color:#888;">${ageText}</small></td><td>${s.temp.toFixed(1)}</td><td>${s.hum.toFixed(1)}</td><td>${s.press.toFixed(1)}</td><td style="color:${batColor};font-weight:bold">${s.bat.toFixed(2)}V</td><td><select onchange="setInterval(${s.id}, this.value)" style="background:#141020;color:white;border:1px solid #3a2a5a;padding:4px;border-radius:4px;font-size:12px;"><option value="60" ${s.interval_s===60?'selected':''}>1 мин</option><option value="300" ${s.interval_s===300?'selected':''}>5 мин</option><option value="900" ${s.interval_s===900?'selected':''}>15 мин</option><option value="1800" ${s.interval_s===1800?'selected':''}>30 мин</option><option value="3600" ${s.interval_s===3600?'selected':''}>60 мин</option></select> <button class="edit" onclick="rename(${s.id})">💾</button> <button class="danger" onclick="del(${s.id})">🗑️</button></td></tr>`;
 }).join('');
 });
 }
-function rename(id) { fetch('/api/sensors/rename', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,name:document.getElementById('n-'+id).value})}).then(r=>r.json()).then(d=>{if(d.status==='ok'){ alert('Сохранено!'); loadSensors(); }}); }
+
+function rename(id) { fetch('/api/sensors/rename', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,name:document.getElementById('n-'+id).value})}).then(r=>r.json()).then(d=>{if(d.status==='ok'){ showNotification('Сохранено!'); loadSensors(); }}); }
 function del(id) { if(!confirm('Удалить датчик?')) return; fetch('/api/sensors/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{if(d.status==='ok') loadSensors();}); }
+
 function deleteStale() {
 let threshold = parseInt(document.getElementById('stale-threshold').value) || 30;
 if(!confirm('Удалить датчики, от которых не было данных больше ' + threshold + ' мин?')) return;
 fetch('/api/sensors/delete_stale', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({min:threshold})}).then(r=>r.json()).then(d=>{
-if(d.status==='ok') { alert('Удалено: ' + d.deleted); loadSensors(); }
+if(d.status==='ok') { showNotification('Удалено: ' + d.deleted); loadSensors(); }
 });
 }
+
+/* --- EQ Logic --- */
 function onEqInput(el) { el.nextElementSibling.textContent = parseFloat(el.value).toFixed(1)+' dB'; clearTimeout(el._t); el._t=setTimeout(()=>{fetch('/api/eq',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({band:el.dataset.band,gain:el.value})});},80); }
 function resetEq() { document.querySelectorAll('.eq-band input').forEach(el=>{el.value=0; el.dispatchEvent(new Event('input'));}); }
+
+/* Init */
 loadStations();
 fetch('/api/eq').then(r=>r.json()).then(d=>{document.querySelectorAll('.eq-band input').forEach((el,i)=>{el.value=d.bands[i];el.nextElementSibling.textContent=parseFloat(d.bands[i]).toFixed(1)+' dB';});});
 </script>
@@ -291,10 +346,13 @@ static esp_err_t api_get_sensors_handler(httpd_req_t *req) {
         cJSON_AddNumberToObject(item, "bat", sensors[i].vbat);
         cJSON_AddNumberToObject(item, "flags", sensors[i].flags);
         cJSON_AddNumberToObject(item, "last_seen", sensors[i].last_seen);
+        
         uint32_t age_ticks = now_ticks - sensors[i].last_seen;
         float age_s = (float)age_ticks / configTICK_RATE_HZ;
         cJSON_AddNumberToObject(item, "age_s", age_s);
+        
         cJSON_AddNumberToObject(item, "interval_s", sensors[i].pending_interval_s > 0 ? sensors[i].pending_interval_s : 900);
+        
         cJSON_AddItemToArray(root, item);
     }
     char *json_str = cJSON_PrintUnformatted(root);
@@ -342,13 +400,7 @@ static esp_err_t api_set_interval_handler(httpd_req_t *req) {
     if(id && interval) {
         uint8_t did=(uint8_t)id->valueint; 
         uint16_t new_int=(uint16_t)interval->valueint;
-        sensor_state_t st[MAX_SENSORS]; int nc=sensor_manager_get_all(st);
-        for(int i=0;i<nc;i++){ 
-            if(st[i].id==did){ 
-                sensor_manager_set_pending_interval(did, new_int); 
-                break; 
-            } 
-        }
+        sensor_manager_set_pending_interval(did, new_int);
     }
     cJSON_Delete(root); httpd_resp_sendstr(req,"{\"status\":\"ok\"}"); return ESP_OK;
 }

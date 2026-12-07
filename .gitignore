@@ -27,3 +27,11 @@ desktop.ini
 .vscode/
 .idea/
 *.swp
+sdkconfig
+stations.json
+set_pogoda_secrets.ps1
+*.log
+cleanup_log_*.txt
+deepseek_json_*.json
+project_structure_*.txt
+Pogoda_V1.c
